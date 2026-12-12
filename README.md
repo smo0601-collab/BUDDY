@@ -43,8 +43,9 @@ komplett über eine Web-Oberfläche im Heimnetz steuern. Auch Firmware-Updates g
 | **7 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
 | **Wecker** | bis zu 8 Wecker mit Wochentagen, eigenem Gesicht, eigener Melodie, Vibration und Schlummern. Klingelt auch im Ruhemodus. |
 | **Termine** | bis zu 20 Termine, einmalig oder täglich/wöchentlich/monatlich/jährlich (Geburtstage), Erinnerung vorher, eigenes Gesicht und eigene Melodie |
-| **Info-Folien** | Wetter (Open-Meteo, ohne API-Key), Uhr, nächste Wecker & Termine, WLAN, IP-Adresse, Firmware |
+| **Info-Folien** | Wetter (Open-Meteo, ohne API-Key), Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
 | **Text** | Lauftext (Geschwindigkeit 1–10) oder stehender Text, mit Umlauten, ß, €, ° |
+| **Spruch des Tages** | jeden Tag ein anderer Spruch als Lauftext im eingestellten Zeitfenster – für jeden Tag im Jahr ist einer eingebaut, eigene Sprüche und Tages-Grüße möglich |
 | **Ruhemodus** | nach Zeitplan oder per 3× Tippen: gedimmt, ohne Ton, mit Schlafgesicht, Uhr oder Display aus |
 | **Web-Dashboard** | alles einstellbar im Browser, in Tabs aufgeteilt, fürs Handy optimiert |
 | **Update per WLAN** | `.bin`-Datei im Dashboard hochladen oder per Arduino IDE über das Netzwerk |
@@ -237,6 +238,29 @@ Info-Folien und Uhr **bleiben offen, bis du doppelt tippst**.
 **Wenn ein Wecker klingelt:** **Tippen** oder **Schütteln** = schlummern, **2× tippen** oder **lang drücken** = aus.
 Bei einer **Termin-Erinnerung** reicht einmal Tippen.
 
+### Spruch des Tages
+
+<img src="docs/img/spruch-des-tages.png" alt="Info-Folie Spruch des Tages und Lauftext" width="760">
+
+Im Dashboard unter **Text → Spruch des Tages**. Nur drei Einstellungen:
+
+| Einstellung | Standard |
+|---|---|
+| An/Aus | aus |
+| Zeitfenster (von – bis) | 07:00 – 20:00 |
+| Wie oft | jede Stunde (oder einmal am Tag, alle 15/30 min, alle 2 h) |
+
+- **Für jeden Tag im Jahr ist ein Spruch eingebaut** – an den alten Lostagen die passende Bauernregel
+  (Lichtmess, Eisheilige, Siebenschläfer, Martini …), an Feiertagen ein Gruß, sonst Sprichwörter und Mutmacher.
+  Alle 366 stehen in [docs/SPRUECHE.md](docs/SPRUECHE.md).
+- **Eigene Sprüche** (optional): ein Spruch pro Zeile, jeden Tag kommt der nächste. Eine Zeile mit Datum vorne gilt nur an
+  diesem Tag, z. B. `24.12. Frohe Weihnachten, Familie!` oder `14.03.2027 Oma wird 70!` – das geht auch zusammen mit den
+  eingebauten Sprüchen.
+- Der Spruch läuft mit „Spruch des Tages:“ davor einmal durch, danach geht es zurück zu Gesicht, Uhr oder Info-Folie.
+  Tippen beendet ihn. Nicht im Ruhemodus und nicht, während ein Wecker klingelt.
+- Solange er eingeschaltet ist, gibt es eine Info-Folie „Spruch des Tages“ zum Nachlesen; im Dashboard zeigt eine Vorschau
+  den heutigen Spruch, dazu **▶ Jetzt zeigen**.
+
 ### Wecker & Termine
 
 Angelegt werden sie im Dashboard unter **Wecker & Termine**:
@@ -290,7 +314,7 @@ Im Browser unter **http://pcbuddy.local**. Die Oberfläche läuft komplett auf d
 |---|---|
 | **Start** | Status, Helligkeit (live), Ruhemodus, Schnellzugriff, Schnell-Text |
 | **Gesicht** | alle Emotionen, automatischer Wechsel, Gesten simulieren, Aktionen |
-| **Text** | Lauftext oder stehender Text, Geschwindigkeit, Benachrichtigung mit Ton |
+| **Text** | Lauftext oder stehender Text, Geschwindigkeit, Benachrichtigung mit Ton, Spruch des Tages |
 | **Wecker & Termine** | Wecker und Termine anlegen, bearbeiten, ein-/ausschalten, testen; Melodien probehören; Klingeldauer |
 | **Anzeige** | Display-Typ, Helligkeit, Drehen, Info-Folien, Ton, Sensoren, Live-Sensor-Test |
 | **Ruhemodus** | Zeitplan, Helligkeit, Anzeige, Ton/Vibration |
@@ -381,9 +405,11 @@ BUDDY/
 ├── PCBuddy/                 ← Arduino-Sketch (diesen Ordner in der IDE öffnen)
 │   ├── PCBuddy.ino          Hauptprogramm
 │   ├── config.h             Pins, Zeiten, Standardwerte
-│   └── web_ui.h             Setup-Portal + Dashboard (HTML/CSS/JS, läuft offline auf dem Gerät)
+│   ├── web_ui.h             Setup-Portal + Dashboard (HTML/CSS/JS, läuft offline auf dem Gerät)
+│   └── sprueche.h           366 eingebaute Sprüche (erzeugt mit tools/sprueche.py)
 ├── docs/
 │   ├── API.md               alle HTTP- und Seriell-Befehle
+│   ├── SPRUECHE.md          alle eingebauten Sprüche nach Datum
 │   └── img/                 Bilder, Animationen, Schaltplan
 ├── firmware/                fertige Firmware: Komplett-Datei (USB) und Update-Datei (WLAN)
 ├── CHANGELOG.md             Versionsgeschichte
@@ -397,7 +423,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.9.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.10.0**.
 
 ## Lizenz
 

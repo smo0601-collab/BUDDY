@@ -33,6 +33,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 |---|---|---|
 | `/api/text` | `text`, `mode=once\|loop\|static`, `speed=1…10`, `ms` (bei static, Standard 15000, `0` = bis Tippen) | Text anzeigen |
 | `/api/notify` | `text` | Ton + Vibration + Lauftext |
+| `/api/spruch` | `show=1` (jetzt zeigen), `date=TT.MM.` (Spruch für ein Datum) | heutiger Spruch des Tages: `text`, `source` (`eingebaut` / `eigene Liste`), `on` |
 | `/api/info` | – | Info-Folien öffnen |
 | `/api/clock` | `style=0…7` (optional), `save=1` | Uhr zeigen (bis Doppeltipp). Mit `style` als Vorschau in diesem Design, mit `save=1` dauerhaft. |
 | `/api/clock/demo` | `style=0…7` (optional) | Ziffern-Wechsel sofort vorführen |
@@ -98,6 +99,8 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `city`, `lat`, `lon`, `tz` | Ort fürs Wetter, Zeitzone (POSIX-String) |
 | `sl_weather`, `sl_clock`, `sl_events`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
 | `info_auto` | Info-Folien nach so vielen Minuten automatisch schließen (0 = nie) |
+| `sp_on`, `sp_from`, `sp_to`, `sp_every` | Spruch des Tages: an/aus, Zeitfenster (`HH:MM`), Wiederholung in Minuten (0 = einmal am Tag) |
+| `sp_list` | eigene Sprüche, einer pro Zeile; `TT.MM.` oder `TT.MM.JJJJ` vorne = nur an diesem Tag (max. 3000 Zeichen) |
 | `alarm_max`, `ev_quiet` | Wecker klingelt höchstens so viele Minuten (1–60) · Termine im Ruhemodus mit Ton |
 | `sound`, `vibe`, `pac_sound` | Ton, Vibration, Uhr-Geräusche zur vollen Stunde |
 | `clock_style` | Uhr-Design 0–7 (siehe oben) |
@@ -126,6 +129,7 @@ info   sleep   wake   portal   restart   status   help
 alarm                   (Liste)         alarm stop      alarm snooze    alarm test <i>    alarm event <i>
 sound <0-10>            Melodie probehören
 passwort <neu>          Dashboard-Passwort setzen    passwort aus    Passwort entfernen
+spruch                  heutigen Spruch ausgeben     spruch zeigen   als Lauftext zeigen
 ```
 
 ## Beispiele

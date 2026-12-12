@@ -2,6 +2,20 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.10.0
+
+- **Spruch des Tages**: jeden Tag ein anderer Spruch als Lauftext, nur im eingestellten Zeitfenster.
+  Drei Einstellungen: an/aus, Zeitfenster (Standard 07:00–20:00), wie oft (einmal am Tag, alle 15/30/60/120 min).
+- **366 eingebaute Sprüche**, einer für jeden Kalendertag (inkl. 29. Februar): Bauernregeln an den Lostagen, Grüße an
+  Feiertagen, sonst gemeinfreie Sprichwörter und eigene Sprüche. Liste: `docs/SPRUECHE.md`.
+- **Eigene Sprüche** (optional): einer pro Zeile, jeden Tag der nächste. Zeilen mit Datum (`24.12. …`, `14.03.2027 …`)
+  gelten nur an diesem Tag, auch zusätzlich zu den eingebauten.
+- Nach dem Spruch geht es zurück zur vorherigen Anzeige (Gesicht, Uhr oder Info-Folie); Tippen beendet ihn.
+  Nicht im Ruhemodus und nicht, während ein Wecker klingelt.
+- Info-Folie „Spruch des Tages“ (solange eingeschaltet), Vorschau und „Jetzt zeigen“ im Dashboard (Tab Text).
+- API: `/api/spruch` (`show=1`, `date=TT.MM.`), Einstellungen `sp_on`, `sp_from`, `sp_to`, `sp_every`, `sp_list`;
+  Seriell `spruch` / `spruch zeigen`.
+
 ## v1.9.0
 
 - **Dashboard-Passwort** (Benutzer `admin`): lässt sich schon bei der Ersteinrichtung im Setup-Portal eintragen –

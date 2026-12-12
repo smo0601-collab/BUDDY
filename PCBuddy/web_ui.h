@@ -121,6 +121,10 @@ scan();
 .ck input{accent-color:var(--acc);margin:0}
 .bar{height:10px;border-radius:6px;background:var(--bg);border:1px solid var(--line);overflow:hidden;margin-top:10px}.bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
 .warn{border:1px solid var(--warn);color:#f0b4b0;border-radius:10px;padding:10px;font-size:12.5px;margin-top:8px}
+.sptoday{margin:14px 0 10px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:rgba(127,127,127,.06)}
+.sptoday small{display:block;color:var(--mut);font-size:11.5px;margin-bottom:4px}.sptoday b{font-size:15px;font-weight:600;line-height:1.4}
+#spOwn{margin-top:14px}#spOwn summary{cursor:pointer;color:var(--acc);font-size:13.5px;padding:4px 0}
+#spList{width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:13.5px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 11px;resize:vertical;outline:none}#spList:focus{border-color:var(--acc)}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
 .pl .tm{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:66px;line-height:1.1}.pl .tm small{display:block;font-size:11.5px;font-weight:500;color:var(--mut)}
 .pl .tx{flex:1;min-width:0;cursor:pointer}.pl .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
@@ -201,6 +205,17 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div><label>Geschwindigkeit Lauftext</label><div class="speed"><input type="range" id="mqSpeed" min="1" max="10" oninput="speedLive(this.value)"><b id="spV">5</b></div></div></div>
 <div class="flex" style="margin-top:14px"><button class="btn pri" onclick="sendText('text')">Anzeigen</button><button class="btn" onclick="sendText('notify')">Als Benachrichtigung (Ton + Vibration)</button><button class="btn" onclick="act('/api/wake')">Text beenden</button></div>
 <p class="hint">Lange stehende Texte werden automatisch umgebrochen und kleiner geschrieben; passt es gar nicht, läuft er als Lauftext. Die Geschwindigkeit wird gespeichert und wirkt sofort.</p></div>
+<div class="card wide" id="spCard"><h2>Spruch des Tages</h2>
+<label class="tg"><span>Spruch des Tages als Lauftext<small>Jeden Tag ein anderer Spruch – für jeden Tag im Jahr ist einer eingebaut</small></span><input type="checkbox" id="spOn" onchange="spSave()"></label>
+<div class="row"><div><label>Zeigen von</label><input type="time" id="spFrom" onchange="spSave()"></div><div><label>bis</label><input type="time" id="spTo" onchange="spSave()"></div></div>
+<label>Wie oft</label><select id="spEvery" onchange="spSave()"><option value="0">nur einmal am Tag</option><option value="15">alle 15 Minuten</option><option value="30">alle 30 Minuten</option><option value="60">jede Stunde</option><option value="120">alle 2 Stunden</option></select>
+<div class="sptoday"><small id="spSrc">Heute</small><b id="spText">–</b></div>
+<button class="btn" type="button" onclick="spShowNow()">▶ Jetzt zeigen</button>
+<details id="spOwn"><summary>Eigene Sprüche (optional)</summary>
+<textarea id="spList" rows="7" maxlength="3000" placeholder="Ein Spruch pro Zeile, z. B.&#10;Heute wird ein guter Tag!&#10;24.12. Frohe Weihnachten, Familie!&#10;14.03. Alles Gute zum Geburtstag, Oma!"></textarea>
+<p class="hint">Ein Spruch pro Zeile, jeden Tag kommt der nächste. Zeilen mit Datum vorne (<b>24.12.</b> oder <b>14.03.2027</b>) gelten nur an diesem Tag – auch zusätzlich zu den eingebauten Sprüchen. Leer lassen = eingebaute Sprüche. Zeilen mit # werden ignoriert.</p>
+<button class="btn pri" type="button" onclick="spSave(1)">Eigene Sprüche speichern</button></details>
+<p class="hint">Läuft nur im Zeitfenster, nicht im Ruhemodus und nicht, während ein Wecker klingelt. Tippen beendet ihn. Die Geschwindigkeit ist die vom Lauftext oben. Solange er eingeschaltet ist, gibt es auch eine Info-Folie „Spruch des Tages“ (Doppeltipp).</p></div>
 </section>
 
 <!-- ============ WECKER & TERMINE ============ -->
@@ -464,6 +479,18 @@ const CK_DESC=['Pac-Man rennt ums Bild und frisst kurz vor dem Minutenwechsel ge
 function ckInfo(){$('#ckDesc').textContent=CK_DESC[+$('#ckSel').value]||''}
 function ckDemo(){fetch('/api/clock/demo?style='+$('#ckSel').value,{method:'POST'}).then(()=>toast(dirty?'Vorschau läuft – zum Übernehmen speichern':'Läuft auf dem Display')).catch(()=>toast('Keine Verbindung',1))}
 
+// ---- Spruch des Tages ----
+let spListSaved='';
+function spFill(s){$('#spOn').checked=!!s.sp_on;$('#spFrom').value=s.sp_from||'07:00';$('#spTo').value=s.sp_to||'20:00';$('#spEvery').value=s.sp_every??60;
+ if(document.activeElement!==$('#spList')){$('#spList').value=s.sp_list||'';spListSaved=s.sp_list||''}if(s.sp_list)$('#spOwn').open=true;spToday()}
+async function spToday(){try{const j=await (await fetch('/api/spruch',{cache:'no-store'})).json();$('#spText').textContent=j.text||'(Uhrzeit noch nicht bekannt)';
+ $('#spSrc').textContent='Heute'+(j.source==='eingebaut'?'':' · aus deiner Liste')}catch(e){}}
+async function spSave(list){const p={sp_on:$('#spOn').checked?1:0,sp_from:$('#spFrom').value||'07:00',sp_to:$('#spTo').value||'20:00',sp_every:$('#spEvery').value};
+ if(list)p.sp_list=$('#spList').value;
+ try{const j=await (await fetch('/api/settings',{method:'POST',body:new URLSearchParams(p)})).json();if(!j.ok){toast('Fehler',1);return}
+  if(list)spListSaved=$('#spList').value;toast(list?'Eigene Sprüche gespeichert':($('#spOn').checked?'Spruch des Tages an':'Spruch des Tages aus'));spToday()}catch(e){toast('Keine Verbindung',1)}}
+async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{method:'POST'})).json();toast(j.text?'Läuft auf dem Display':'Uhrzeit noch nicht bekannt',!j.text)}catch(e){toast('Keine Verbindung',1)}}
+
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
@@ -521,7 +548,7 @@ async function poll(){try{const s=await (await fetch('/api/status',{cache:'no-st
 async function loadCfg(){try{const s=await (await fetch('/api/settings',{cache:'no-store'})).json();
  for(const el of F.elements){if(!el.name||!(el.name in s))continue;if(el.type==='checkbox')el.checked=!!s[el.name];else el.value=s[el.name]}
  $('#alMax').value=s.alarm_max;$('#evQuiet').checked=!!s.ev_quiet;
- ckInfo();cyFill(s);brV.textContent=s.bright+' %';qbV.textContent=s.quiet_bright+' %';skV.textContent=['','wenig','gering','mittel','hoch','sehr hoch'][s.shake_sens];$('#mqSpeed').value=s.mq_speed;spV.textContent=s.mq_speed;
+ ckInfo();spFill(s);cyFill(s);brV.textContent=s.bright+' %';qbV.textContent=s.quiet_bright+' %';skV.textContent=['','wenig','gering','mittel','hoch','sehr hoch'][s.shake_sens];$('#mqSpeed').value=s.mq_speed;spV.textContent=s.mq_speed;
  const known=TZ.some(t=>t[0]===s.tz);$('#tzsel').value=known?s.tz:'custom';$('#tz').style.display=known?'none':'';$('#wssid').value=s.ssid||'';
  setDirty(false)}catch(e){toast('Einstellungen konnten nicht geladen werden',1)}}
 F.onsubmit=async e=>{e.preventDefault();const p=new URLSearchParams();

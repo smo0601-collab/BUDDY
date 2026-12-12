@@ -35,6 +35,7 @@
 #include <ArduinoOTA.h>
 #include <esp_ota_ops.h>
 #include "web_ui.h"
+#include "sprueche.h"
 
 // =====================================================================
 //  Typen & globale Zustände
@@ -73,6 +74,11 @@ struct Settings {
   uint8_t alarmMax = 10;             // Wecker klingelt höchstens so viele Minuten
   bool    evQuiet = false;           // Termine im Ruhemodus mit Ton
   bool    slEvents = true;           // Info-Folie "Wecker & Termine"
+  // Spruch des Tages
+  bool    spOn = false;
+  uint16_t spFrom = 7 * 60, spTo = 20 * 60;   // Zeitfenster (Minuten ab 0:00)
+  uint8_t spEvery = 60;              // alle … Minuten wiederholen (0 = einmal am Tag)
+  String  spList;                    // eigene Sprüche, einer pro Zeile ("24.12. Text" = nur an dem Tag)
 };
 
 enum Mode : uint8_t { M_FACE, M_INFO, M_MARQUEE, M_SLEEP, M_PORTAL, M_MSG, M_TEXT, M_CLOCK, M_OFF, M_UPDATE,
@@ -91,7 +97,7 @@ const char* const EMO_NAMES[E_COUNT] = {
   "heartbeat", "surprised", "dizzy", "laugh", "star", "confused", "uh"
 };
 
-enum Slide : uint8_t { S_WEATHER, S_CLOCK, S_EVENTS, S_WIFI, S_IP, S_FW, S_COUNT };
+enum Slide : uint8_t { S_WEATHER, S_CLOCK, S_EVENTS, S_SPRUCH, S_WIFI, S_IP, S_FW, S_COUNT };
 
 struct Particle { float x, y, vx, vy; int16_t life; uint8_t type; }; // 0 Herz, 1 z, 2 Funkeln
 struct Note { uint16_t f, ms; };
@@ -164,6 +170,7 @@ Mode     msgReturn = M_FACE;   // wohin nach der Meldung (Info/Uhr bleiben erhal
 
 // ---- Lauftext ----
 String   mqText;
+int8_t   mqReturn = -1;                 // nach dem Lauftext zurück zu dieser Anzeige (-1 = Gesicht)
 bool     mqLoop = false;
 float    mqPos = 128;
 int      mqW = 0;
@@ -348,6 +355,11 @@ void loadSettings() {
   cfg.alarmMax    = constrain(prefs.getUChar("alMax", 10), 1, 60);
   cfg.evQuiet     = prefs.getBool("evQuiet", false);
   cfg.slEvents    = prefs.getBool("slEv", true);
+  cfg.spOn        = prefs.getBool("spOn", false);
+  cfg.spFrom      = prefs.getUShort("spFrom", 7 * 60) % 1440;
+  cfg.spTo        = prefs.getUShort("spTo", 20 * 60) % 1440;
+  cfg.spEvery     = prefs.getUChar("spEvery", 60);
+  cfg.spList      = prefs.getString("spList", "");
   prefs.end();
 }
 
@@ -394,6 +406,11 @@ void saveSettings() {
   prefs.putUChar("alMax", cfg.alarmMax);
   prefs.putBool("evQuiet", cfg.evQuiet);
   prefs.putBool("slEv", cfg.slEvents);
+  prefs.putBool("spOn", cfg.spOn);
+  prefs.putUShort("spFrom", cfg.spFrom);
+  prefs.putUShort("spTo", cfg.spTo);
+  prefs.putUChar("spEvery", cfg.spEvery);
+  prefs.putString("spList", cfg.spList);
   prefs.end();
 }
 
@@ -2132,6 +2149,7 @@ void buildSlides() {
   if (cfg.slWeather) slides[slideCount++] = S_WEATHER;
   if (cfg.slClock)   slides[slideCount++] = S_CLOCK;
   if (cfg.slEvents)  slides[slideCount++] = S_EVENTS;
+  if (cfg.spOn)      slides[slideCount++] = S_SPRUCH;
   if (cfg.slWifi)    slides[slideCount++] = S_WIFI;
   if (cfg.slIp)      slides[slideCount++] = S_IP;
   if (cfg.slFw || slideCount == 0) slides[slideCount++] = S_FW;
@@ -2194,6 +2212,10 @@ void drawInfo(uint32_t now) {
       slideHeader("Wecker & Termine");
       drawPlanSlide();
       break;
+    case S_SPRUCH:
+      slideHeader("Spruch des Tages");
+      drawSpruchSlide();
+      break;
     case S_WIFI: {
       slideHeader("WLAN");
       d->setFont(u8g2_font_helvB10_tf);
@@ -2247,6 +2269,7 @@ void startMarquee(const String& text, bool loop) {
   mqText = normalizeText(text);
   if (mqText.length() > 200) mqText = mqText.substring(0, 200);
   mqLoop = loop;
+  mqReturn = -1;
   d->setFont(MQ_FONT);
   mqW = d->getUTF8Width(mqText.c_str());
   mqPos = 128;
@@ -2264,7 +2287,7 @@ void marqueeLoop() {
   mqPos -= mqPxPerSec(cfg.mqSpeed) * dt / 1000.0f;
   if (mqPos < -mqW) {
     if (mqLoop) mqPos = 128;
-    else setEmotion(E_CUTE, 3000);
+    else mqEnd(true);
   }
 }
 
@@ -2865,6 +2888,147 @@ void drawPlanSlide() {
   }
 }
 
+
+// =====================================================================
+//  Spruch des Tages
+//  Jeden Tag ein Spruch: aus der eigenen Liste (falls gefüllt) oder aus den eingebauten
+//  366 Sprüchen (sprueche.h, einer pro Kalendertag). Zeilen der eigenen Liste, die mit
+//  einem Datum beginnen ("24.12. Frohe Weihnachten"), gelten nur an diesem Tag.
+//  Er läuft im Zeitfenster als Lauftext – beim ersten Mal am Tag und dann alle spEvery Minuten.
+// =====================================================================
+#define SP_LIST_MAX 3000
+uint32_t spShownDay = 0;        // Tag (seit 1970), an dem er zuletzt lief
+time_t   spLastShown = 0;
+
+// Index im Schaltjahr: 1. Jan = 0, 29. Feb = 59, 31. Dez = 365
+int spDayIndex(int mo, int dd) {
+  static const int16_t START[12] = {0, 31, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335};
+  return constrain(START[constrain(mo, 1, 12) - 1] + dd - 1, 0, 365);
+}
+
+// Beginnt die Zeile mit "TT.MM." oder "TT.MM.JJJJ"? -> Tag, Monat, Jahr (0 = jedes Jahr), Textbeginn.
+// Der Punkt nach dem Monat ist Pflicht, damit "1.5 Liter Wasser trinken" kein Datum ist.
+bool spDatePrefix(const String& l, int& dd, int& mo, int& yy, int& rest) {
+  const char* s = l.c_str();
+  int i = 0;
+  auto num = [&](int maxDigits, int& out) {
+    int k = 0; out = 0;
+    while (isDigit(s[i]) && k < maxDigits) { out = out * 10 + (s[i] - '0'); i++; k++; }
+    return k > 0 && !isDigit(s[i]);
+  };
+  yy = 0;
+  if (!num(2, dd) || s[i] != '.') return false;
+  i++;
+  if (!num(2, mo) || s[i] != '.') return false;
+  i++;
+  if (isDigit(s[i])) { if (!num(4, yy)) return false; if (s[i] == '.') i++; if (yy < 100) yy += 2000; }
+  if (dd < 1 || dd > 31 || mo < 1 || mo > 12) return false;
+  if (s[i] && s[i] != ' ' && s[i] != '\t' && s[i] != ':' && s[i] != '-') return false;
+  while (s[i] == ' ' || s[i] == '\t' || s[i] == ':' || s[i] == '-') i++;
+  if (!s[i]) return false;
+  rest = i;
+  return true;
+}
+
+// Spruch für einen Tag; src: 0 eingebaut, 1 eigene Liste, 2 eigene Liste mit Datum
+String spruchFor(int y, int mo, int dd, uint8_t* src = nullptr);
+String spruchFor(int y, int mo, int dd, uint8_t* src) {
+  const String& L = cfg.spList;
+  int count = 0;
+  // 1. Durchgang: Datumszeilen für heute, sonst normale Zeilen zählen
+  for (int a = 0, b; a < (int)L.length(); a = b + 1) {
+    b = L.indexOf('\n', a); if (b < 0) b = L.length();
+    String l = L.substring(a, b); l.trim();
+    if (!l.length() || l[0] == '#') continue;
+    int d2, m2, y2, r;
+    if (spDatePrefix(l, d2, m2, y2, r)) {
+      if (d2 == dd && m2 == mo && (!y2 || y2 == y)) { if (src) *src = 2; return l.substring(r); }
+      continue;
+    }
+    count++;
+  }
+  if (count) {                                          // eigene Liste: jeden Tag die nächste Zeile
+    int want = (int)(((daysFromCivil(y, mo, dd) % count) + count) % count);
+    for (int a = 0, b; a < (int)L.length(); a = b + 1) {
+      b = L.indexOf('\n', a); if (b < 0) b = L.length();
+      String l = L.substring(a, b); l.trim();
+      if (!l.length() || l[0] == '#') continue;
+      int d2, m2, y2, r;
+      if (spDatePrefix(l, d2, m2, y2, r)) continue;
+      if (want-- == 0) { if (src) *src = 1; return l; }
+    }
+  }
+  if (src) *src = 0;
+  return String(SPRUECHE[spDayIndex(mo, dd)]);
+}
+
+String spruchHeute(uint8_t* src = nullptr);
+String spruchHeute(uint8_t* src) {
+  if (!timeValid()) { if (src) *src = 0; return ""; }
+  time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+  return spruchFor(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, src);
+}
+
+bool spInWindow(uint16_t m) {
+  if (cfg.spFrom == cfg.spTo) return true;              // gleich = ganzer Tag
+  if (cfg.spFrom < cfg.spTo) return m >= cfg.spFrom && m < cfg.spTo;
+  return m >= cfg.spFrom || m < cfg.spTo;               // über Mitternacht
+}
+
+void spShow() {
+  String s = spruchHeute();
+  if (!s.length()) return;
+  int8_t ret = (mode == M_INFO || (mode == M_CLOCK && !quietScreen)) ? (int8_t)mode : -1;
+  startMarquee("Spruch des Tages: " + s, false);
+  mqReturn = ret;
+  Serial.printf("[Spruch] %s\n", s.c_str());
+}
+
+// Lauftext zu Ende (natural = durchgelaufen, sonst per Tippen beendet)
+void mqEnd(bool natural) {
+  if (mqReturn == M_INFO || mqReturn == M_CLOCK) { mode = (Mode)mqReturn; mqReturn = -1; touchActivity(); return; }
+  mqReturn = -1;
+  if (natural) setEmotion(E_CUTE, 3000); else setEmotion(E_NEUTRAL, 0);
+}
+
+void spruchLoop() {
+  static uint32_t lastCheck = 0;
+  if (since(lastCheck) < 1000) return;
+  lastCheck = millis();
+  if (!cfg.spOn || !timeValid() || quietNow || ringing()) return;
+  // nur aus ruhigen Anzeigen heraus, nicht mitten in Text, Meldung, Wecker, Update …
+  if (!(mode == M_FACE || mode == M_INFO || (mode == M_CLOCK && !quietScreen))) return;
+  if (mode == M_FACE && emoUntil) return;                // gerade eine Reaktion (z. B. nach Tippen)
+  if (since(lastActivity) < 8000) return;                // nicht direkt nach einer Berührung
+  time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+  if (!spInWindow(lt.tm_hour * 60 + lt.tm_min)) return;
+  uint32_t day = (uint32_t)daysFromCivil(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
+  bool due = day != spShownDay || (cfg.spEvery && t - spLastShown >= (time_t)cfg.spEvery * 60);
+  if (!due) return;
+  spShownDay = day; spLastShown = t;
+  spShow();
+}
+
+void drawSpruchSlide() {
+  String s = spruchHeute();
+  if (!s.length()) { d->setFont(u8g2_font_helvR10_tf); drawCentered("Uhrzeit fehlt", 38); return; }
+  static const uint8_t TRY[3] = {3, 4, 4};              // helvB10, helvB08
+  for (uint8_t k = 0; k < 2; k++) {
+    uint8_t cnt = 0;
+    if (wrapInto(s, TRY[k], cnt) && cnt <= (TRY[k] == 3 ? 4 : 5)) {
+      int lh = TXT_LH[TRY[k]];
+      d->setFont(TXT_FONTS[TRY[k]]);
+      int y = 12 + (52 - cnt * lh) / 2 + d->getAscent() + (lh - d->getAscent()) / 2;
+      for (uint8_t i = 0; i < cnt; i++, y += lh) drawCentered(txtBuf[i].c_str(), y);
+      txtCount = 0;
+      return;
+    }
+  }
+  txtCount = 0;
+  d->setFont(u8g2_font_helvB08_tf);
+  drawCentered(s.substring(0, 24).c_str(), 38);
+}
+
 // =====================================================================
 //  Gesten
 // =====================================================================
@@ -2876,7 +3040,8 @@ void gestureTap() {
     case M_SLEEP: case M_OFF: wakeUp(); break;
     case M_CLOCK:   if (quietScreen) wakeUp(); break;          // Uhr bleibt bis Doppeltipp
     case M_INFO:    slideIdx = (slideIdx + 1) % slideCount; beep(2400, 15); break;
-    case M_MARQUEE: case M_MSG: case M_TEXT: setEmotion(E_NEUTRAL, 0); break;
+    case M_MARQUEE: mqEnd(false); break;
+    case M_MSG: case M_TEXT: setEmotion(E_NEUTRAL, 0); break;
     case M_PORTAL:  break;
     default: {
       static const Emotion R[] = {E_CUTE, E_CUTE, E_MINILOVE, E_KISS, E_LEFT, E_RIGHT, E_LAUGH, E_SURPRISED};
@@ -3552,7 +3717,14 @@ void handleGetSettings() {
   j += ",\"sleep_min\":" + String(cfg.sleepMin);
   j += ",\"alarm_max\":" + String(cfg.alarmMax);
   j += ",\"ev_quiet\":" + String(B(cfg.evQuiet));
-  j += ",\"sl_events\":" + String(B(cfg.slEvents)) + "}";
+  j += ",\"sl_events\":" + String(B(cfg.slEvents));
+  j += ",\"sp_on\":" + String(B(cfg.spOn));
+  snprintf(hm, sizeof(hm), "%02u:%02u", cfg.spFrom / 60, cfg.spFrom % 60);
+  j += ",\"sp_from\":\"" + String(hm) + "\"";
+  snprintf(hm, sizeof(hm), "%02u:%02u", cfg.spTo / 60, cfg.spTo % 60);
+  j += ",\"sp_to\":\"" + String(hm) + "\"";
+  j += ",\"sp_every\":" + String(cfg.spEvery);
+  j += ",\"sp_list\":\"" + jsonEsc(cfg.spList) + "\"}";
   sendJson(j);
 }
 
@@ -3604,6 +3776,16 @@ void handleSaveSettings() {
   argBool("sl_ip", cfg.slIp);
   argBool("sl_fw", cfg.slFw);
   argBool("lock_info", cfg.lockInfo);
+  if (argBool("sp_on", cfg.spOn)) spShownDay = 0;
+  if (server.hasArg("sp_from")) cfg.spFrom = parseHM(server.arg("sp_from"), cfg.spFrom);
+  if (server.hasArg("sp_to"))   cfg.spTo   = parseHM(server.arg("sp_to"), cfg.spTo);
+  if (server.hasArg("sp_every")) cfg.spEvery = constrain(server.arg("sp_every").toInt(), 0, 240);
+  if (server.hasArg("sp_list")) {
+    String l = server.arg("sp_list");
+    l.replace("\r", "");
+    if (l.length() > SP_LIST_MAX) l = l.substring(0, SP_LIST_MAX);
+    cfg.spList = l;
+  }
   if (server.hasArg("info_auto")) cfg.infoAuto = constrain(server.arg("info_auto").toInt(), 0, 120);
   argBool("sound", cfg.sound);
   argBool("vibe", cfg.vibe);
@@ -3894,6 +4076,19 @@ void setupServer() {
   };
   webOn("/api/text", textHandler);
   webOn("/api/marquee", textHandler);
+  // Spruch des Tages: GET = heutiger Spruch, ?show=1 = jetzt als Lauftext zeigen, ?date=TT.MM. = Spruch für ein Datum
+  webOn("/api/spruch", []() {
+    uint8_t src = 0; String s;
+    int dd = 0, mo = 0;
+    if (server.hasArg("date") && sscanf(server.arg("date").c_str(), "%d.%d", &dd, &mo) == 2 && dd >= 1 && dd <= 31 && mo >= 1 && mo <= 12) {
+      time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+      s = spruchFor(lt.tm_year + 1900, mo, dd, &src);
+    } else s = spruchHeute(&src);
+    if (server.hasArg("show") && s.length()) spShow();
+    static const char* const SRC[3] = {"eingebaut", "eigene Liste", "eigene Liste (Datum)"};
+    sendJson("{\"ok\":true,\"on\":" + String(cfg.spOn ? "true" : "false") + ",\"text\":\"" + jsonEsc(s) +
+             "\",\"source\":\"" + SRC[src] + "\"}");
+  });
   webOn("/api/notify", []() {
     String t = server.arg("text");
     if (!t.length()) t = "Neue Nachricht";
@@ -4042,6 +4237,7 @@ void handleSerialCmd(String line) {
     Serial.printf("[Zugang] Dashboard-Passwort %s\n", cfg.webPw.length() ? "gesetzt (Benutzer admin)" : "entfernt");
     return;
   }
+  else if (cmd == "spruch") { if (arg == "show" || arg == "zeigen") spShow(); else Serial.println(spruchHeute()); return; }
   else if (cmd == "portal") startPortal();
   else if (cmd == "restart") ESP.restart();
   else if (cmd == "status") {
@@ -4055,6 +4251,7 @@ void handleSerialCmd(String line) {
     Serial.println("         tap | double | long | shake | info | sleep | wake | portal | restart | status");
     Serial.println("         alarm [stop|snooze|test <i>|event <i>] | sound <0-10>");
     Serial.println("         passwort <neu> | passwort aus   (Dashboard, Benutzer admin)");
+    Serial.println("         spruch | spruch zeigen   (Spruch des Tages)");
     Serial.print("Emotionen:");
     for (int i = 0; i < E_COUNT; i++) { Serial.print(' '); Serial.print(EMO_NAMES[i]); }
     Serial.println();
@@ -4229,6 +4426,7 @@ void loop() {
     default: break;
   }
   planLoop();
+  spruchLoop();
   ringLoop(now);
   if (ckPreview >= 0 && mode != M_CLOCK && mode != M_MSG) ckPreview = -1;   // Vorschau endet mit der Uhr
   if (mode == M_INFO && cfg.infoAuto && since(infoOpenedAt) > cfg.infoAuto * 60000UL) {
