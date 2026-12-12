@@ -438,7 +438,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.12.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.12.1**.
 
 ## Lizenz
 

@@ -753,11 +753,51 @@ void displayHeal() {
   lastReinit = millis();
 }
 
+// SH1106-Statusbyte lesen (Bit 6 = Display aus). Lesen ändert am Bild nichts.
+// -1 = keine Antwort vom Display.
+int oledStatus() {
+  Wire.beginTransmission(oledAddr);
+  Wire.write(0x00);                                     // Steuerbyte: Befehl/Status
+  if (Wire.endTransmission(false) != 0) return -1;
+  if (Wire.requestFrom((int)oledAddr, 1) != 1) return -1;
+  return Wire.read();
+}
+
+uint32_t oledHeals = 0;          // wie oft das Display wiederbelebt werden musste (Status/Protokoll)
+uint8_t  oledStatusMode = 0;     // 0 = noch unklar, 1 = Statusbyte zuverlässig, 2 = nicht lesbar -> nur nach Tönen
+
+// Prüfen, ob der SH1106 noch an ist – und nur dann eingreifen, wenn er wirklich ausgefallen ist.
+void sh1106Check(const char* why) {
+  if (panelOff) return;
+  int st = oledStatus();
+  if (st < 0) return;                                   // keine Antwort: das erledigt die I2C-Prüfung
+  if (oledStatusMode == 2) {                            // Status nicht nutzbar: nach Tönen blind (sanft) setzen
+    if (*why) displayHeal();
+    return;
+  }
+  if (!(st & 0x40)) return;                             // läuft
+  delay(2);
+  st = oledStatus();
+  if (st < 0 || !(st & 0x40)) return;                   // Fehlmessung
+  displayHeal();                                        // war wirklich aus -> wiederbeleben
+  oledHeals++;
+  delay(2);
+  int st2 = oledStatus();
+  if (st2 >= 0 && (st2 & 0x40)) {                       // meldet weiter "aus", obwohl sichtbar an -> Status unbrauchbar
+    oledStatusMode = 2;
+    plog("[OLED] Statusbyte nicht nutzbar - Schutz nur noch nach Tönen");
+    return;
+  }
+  oledStatusMode = 1;
+  static uint32_t lastLog = 0;
+  if (!lastLog || since(lastLog) > 60000) { lastLog = millis(); plog("[OLED] Display war aus%s - wieder an (%lu x)", why, (unsigned long)oledHeals); }
+}
+
 void displayHealth() {
   if (mode == M_UPDATE || !d) return;
   if (healAt && (int32_t)(millis() - healAt) >= 0) {   // nach Ton/Vibration
     healAt = 0;
-    if (cfg.oled == 1) displayHeal();
+    if (cfg.oled == 1) sh1106Check(" (nach Ton/Vibration)");
   }
   if (since(lastI2CCheck) > 2000) {                    // antwortet das Display noch?
     lastI2CCheck = millis();
@@ -769,9 +809,12 @@ void displayHealth() {
       d->begin();
       displayReinit();
       if (!panelOff) d->sendBuffer();
+      oledHeals++;
+    } else if (cfg.oled == 1 && since(lastReinit) > 3000) {
+      lastReinit = millis();
+      sh1106Check("");                                 // regelmäßig nur nachsehen – kein Senden, kein Flackern
     }
   }
-  if (cfg.oled == 1 && since(lastReinit) > 15000) displayHeal();     // vorsorglich, unsichtbar
 }
 
 void initDisplay() {
@@ -785,6 +828,13 @@ void initDisplay() {
   d->setI2CAddress(addr * 2);
   d->setBusClock(OLED_I2C_HZ);
   d->begin();
+  if (cfg.oled == 1) {                                  // kann das Display seinen Status melden? (einmal beim Start testen)
+    d->setPowerSave(1); delay(5); int off = oledStatus();
+    d->setPowerSave(0); delay(5); int on = oledStatus();
+    oledStatusMode = (off >= 0 && on >= 0 && (off & 0x40) && !(on & 0x40)) ? 1 : 2;
+    plog("[OLED] Statusabfrage %s (aus=%d an=%d)", oledStatusMode == 1 ? "funktioniert" : "nicht möglich - Schutz nur nach Tönen",
+         off < 0 ? -1 : (off >> 6) & 1, on < 0 ? -1 : (on >> 6) & 1);
+  }
   d->setFlipMode(cfg.flip ? 1 : 0);
   d->setFontMode(1);
   setPanelLevel(cfg.bright);
@@ -3840,6 +3890,7 @@ void handleStatus() {
   j += ",\"part\":\"" + String(runningPartition()) + "\"";
   j += ",\"upd_pw\":" + String(cfg.updPw.length() ? "true" : "false");
   j += ",\"web_pw\":" + String(cfg.webPw.length() ? "true" : "false");
+  j += ",\"oled_heals\":" + String((unsigned long)oledHeals);
   j += ",\"city\":\"" + jsonEsc(cfg.city) + "\"";
   j += ",\"ringing\":\"" + String(ringKind == 1 ? "alarm" : ringKind == 2 ? "event" : "") + "\"";
   j += ",\"ring_test\":" + String(ringing() && ringTest ? "true" : "false");

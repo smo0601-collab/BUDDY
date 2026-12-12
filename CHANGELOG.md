@@ -2,6 +2,17 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.12.1
+
+- **Behoben: kurze Bildaussetzer am 1,3"-Display (SH1106) etwa alle 15–30 Sekunden.** Das Display bekam vorsorglich
+  regelmäßig seine Grundeinstellungen neu (Takt, Zeilen, Versatz); manche SH1106 starten dabei den Bildaufbau neu.
+  Jetzt liest PCBuddy nur noch das **Statusbyte** des Displays (ändert am Bild nichts) und setzt die Einstellungen
+  ausschließlich, wenn das Display wirklich ausgefallen ist (z. B. nach einem Spannungseinbruch beim Piepen).
+- Beim Start wird einmal geprüft, ob das Display seinen Status melden kann. Wenn nicht, gilt der alte Schutz – aber nur
+  nach Tönen/Vibration, nie mehr regelmäßig.
+- Protokoll: Einträge „[OLED] Statusabfrage funktioniert/nicht möglich“ beim Start und „Display war aus – wieder an“,
+  wenn eingegriffen werden musste. `/api/status` zeigt die Anzahl (`oled_heals`).
+
 ## v1.12.0
 
 - **Behoben: Die Uhr (und andere Anzeigen) blitzten am 1,3"-Display kurz auf.** Die vorsorgliche Neu-Initialisierung des
