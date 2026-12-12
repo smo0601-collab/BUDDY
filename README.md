@@ -217,6 +217,17 @@ Touch-Gesten und gefilterte Störimpulse, wodurch die Info-Folien geöffnet wurd
 Updates, gespeicherte Einstellungen und falsche Passwörter. Das Protokoll übersteht Neustarts und Abstürze (nicht aber
 „Strom weg“), lässt sich als Textdatei **herunterladen** und **leeren**. Hilfreich, wenn sich PCBuddy „von selbst“ verhält.
 
+### Fehlerprotokoll
+
+<img src="docs/img/fehlerprotokoll.png" alt="Fehlerprotokoll im Dashboard" width="760">
+
+Ebenfalls unter **System**: Alle **Warnungen** (⚠, z. B. WLAN-Abbruch, Display musste wiederbelebt werden,
+Touch-Störimpulse, falsches Passwort) und **Fehler** (✖, z. B. Absturz, Watchdog, Spannungseinbruch, Display antwortet
+nicht, Update fehlgeschlagen) werden zusätzlich im Flash gespeichert – sie bleiben also **auch ohne Strom** erhalten
+(die letzten 30, gleiche Meldungen zusammengefasst). Darüber stehen Zähler für Abstürze, Watchdog, Spannungseinbrüche und
+WLAN-Abbrüche. Nach einem Absturz steht dabei, **was zuletzt los war**: Anzeige, Laufzeit, freier Speicher und die
+letzte Meldung. Auf der Startseite zeigt „Seit Start“, ob es seit dem letzten Start Warnungen oder Fehler gab.
+
 ### Dashboard-Passwort
 
 Ist ein Passwort gesetzt, fragt der Browser beim Öffnen des Dashboards nach **Benutzer `admin`** und dem Passwort.
@@ -334,7 +345,7 @@ Im Browser unter **http://pcbuddy.local**. Die Oberfläche läuft komplett auf d
 | **Ruhemodus** | Zeitplan, Helligkeit, Anzeige, Ton/Vibration |
 | **Ort & Zeit** | Ortssuche fürs Wetter, Zeitzone, Gerätename |
 | **WLAN** | Verbindung anzeigen, Netz wechseln |
-| **System** | Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
+| **System** | Fehlerprotokoll, Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
 
 Geänderte Einstellungen erkennt das Dashboard selbst und blendet eine *Speichern*-Leiste ein. Jeder Tab hat eine eigene
 Adresse, z. B. `http://pcbuddy.local/#text`.
@@ -438,7 +449,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.12.1**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.13.0**.
 
 ## Lizenz
 

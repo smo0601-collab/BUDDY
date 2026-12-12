@@ -128,7 +128,12 @@ scan();
 a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg);font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:6px 0}
 .logbox .lr{display:flex;gap:12px;padding:2px 12px;white-space:nowrap}.logbox .lr:hover{background:rgba(127,127,127,.08)}
 .logbox .lt{color:var(--mut);flex:none;min-width:112px}.logbox .lm{overflow:hidden;text-overflow:ellipsis}.logbox .lm b{color:var(--acc);font-weight:600}
-.logbox .lr.st{border-top:1px dashed var(--line);margin-top:4px;padding-top:6px}.logbox .lr.st .lm b{color:#e6b35a}
+.logbox .lr.st{border-top:1px dashed var(--line);margin-top:4px;padding-top:6px}.logbox .lr.st:not(.lx) .lm b{color:#9aa7b8}
+.logbox .lv{flex:none;width:14px;text-align:center}.logbox .l1 .lv{color:#e6b35a}.logbox .l2 .lv{color:#ef6461}.logbox .l1 .lm b{color:#e6b35a}.logbox .l2 .lm b{color:#ef6461}.logbox .l2{background:rgba(239,100,97,.07)}
+.logbox .ln{flex:none;color:var(--mut);font-size:11.5px}
+.errstats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}.errstats div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
+.errstats b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.errstats span{font-size:11.5px;color:var(--mut);hyphens:auto}
+@media(max-width:520px){.errstats{grid-template-columns:repeat(2,1fr)}}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
 .pl .tm{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:66px;line-height:1.1}.pl .tm small{display:block;font-size:11.5px;font-weight:500;color:var(--mut)}
 .pl .tx{flex:1;min-width:0;cursor:pointer}.pl .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
@@ -161,7 +166,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="card"><h2>Status</h2><div class="kv">
 <b>Modus</b><span id="s_mode">–</span><b>Emotion</b><span id="s_emo">–</span><b>Uhrzeit</b><span id="s_time">–</span>
 <b>Wetter</b><span id="s_wx">–</span><b>Ruhemodus</b><span id="s_quiet">–</span><b>Helligkeit</b><span id="s_br">–</span>
-<b>Nächster Wecker</b><span id="s_al">–</span><b>Auto-Wechsel</b><span id="s_cy">–</span><b>WLAN</b><span id="s_wifi">–</span><b>Laufzeit</b><span id="s_up">–</span></div></div>
+<b>Nächster Wecker</b><span id="s_al">–</span><b>Auto-Wechsel</b><span id="s_cy">–</span><b>WLAN</b><span id="s_wifi">–</span><b>Laufzeit</b><span id="s_up">–</span><b>Seit Start</b><span id="s_err">–</span></div></div>
 <div class="card"><h2>Helligkeit</h2>
 <label>Jetzt <b id="lbV" style="color:var(--text)"></b></label>
 <input type="range" id="liveBr" min="1" max="100" oninput="dimLive(this.value)" onchange="dimLive(this.value,1)">
@@ -348,10 +353,15 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <!-- ============ SYSTEM ============ -->
 <section class="panel" data-p="sys">
 <div class="card"><h2>Gerät</h2><div class="kv"><b>Firmware</b><span id="y_fw">–</span><b>Display</b><span id="y_oled">–</span><b>Freier Speicher</b><span id="y_heap">–</span><b>WLAN-Neuverbindungen</b><span id="y_wr">–</span><b>Laufzeit</b><span id="y_up">–</span></div></div>
+<div class="card wide"><h2>Fehlerprotokoll</h2>
+<p class="hint" style="margin-top:0">Warnungen und Fehler, auch über Neustarts und Stromausfälle hinweg (die letzten 30). Gleiche Meldungen werden zusammengefasst.</p>
+<div class="errstats"><div><b id="e_crash">–</b><span>Abstürze</span></div><div><b id="e_wdt">–</b><span>Watchdog</span></div><div><b id="e_brown">–</b><span>Spannungs&shy;einbrüche</span></div><div><b id="e_wifi">–</b><span>WLAN-Abbrüche</span></div></div>
+<div id="errBox" class="logbox"><div class="empty">Wird geladen …</div></div>
+<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="errLoad()">Aktualisieren</button><a class="btn" href="/api/log?err=1&amp;txt=1" download="pcbuddy-fehlerprotokoll.txt">Herunterladen</a><button class="btn bad" type="button" onclick="errClear()">Leeren</button></div></div>
 <div class="card wide"><h2>Protokoll</h2>
 <p class="hint" style="margin-top:0">Die letzten 64 Ereignisse – Start und Startgrund, WLAN, Touch-Gesten und Störimpulse, Ruhemodus, Wecker, Spruch, Updates, Anmeldefehler. Bleibt bei Neustarts erhalten, nicht aber ohne Strom.</p>
 <div id="logBox" class="logbox"><div class="empty">Wird geladen …</div></div>
-<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="logLoad()">Aktualisieren</button><a class="btn" href="/api/log?txt=1" download="pcbuddy-protokoll.txt">Herunterladen</a><button class="btn bad" type="button" onclick="logClear()">Leeren</button>
+<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="logLoad()">Aktualisieren</button><select id="logFilter" onchange="logLoad()" style="width:auto"><option value="0">alle Einträge</option><option value="1">nur Warnungen &amp; Fehler</option></select><a class="btn" href="/api/log?txt=1" download="pcbuddy-protokoll.txt">Herunterladen</a><button class="btn bad" type="button" onclick="logClear()">Leeren</button>
 <label class="tg sw" style="margin-left:auto;gap:8px;display:flex;align-items:center"><span style="font-size:13px;color:var(--mut)">automatisch</span><input type="checkbox" id="logAuto" checked></label></div></div>
 <div class="card"><h2>Zugang</h2>
 <div class="kv"><b>Benutzer</b><span>admin</span><b>Passwort</b><span id="z_state">–</span></div>
@@ -504,16 +514,21 @@ async function spSave(list,toggle){const p={sp_on:$('#spOn').checked?1:0,sp_from
 async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{method:'POST'})).json();toast(j.text?'Läuft auf dem Display':'Uhrzeit noch nicht bekannt',!j.text);if(j.text){$('#spText').textContent=j.text}}catch(e){toast('Keine Verbindung',1)}}
 
 // ---- Protokoll ----
-async function logLoad(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();const box=$('#logBox');
- if(!j.entries||!j.entries.length){box.innerHTML='<div class="empty" style="padding:6px 12px">Noch keine Einträge.</div>';return}
- box.innerHTML=j.entries.map(e=>{const m=esc(e.m).replace(/^\[([^\]]+)\]/,'<b>$1</b>');return '<div class="lr'+(/^\[Start\]/.test(e.m)?' st':'')+'" title="'+esc(e.m)+'"><span class="lt">'+esc(e.t)+'</span><span class="lm">'+m+'</span></div>'}).join('')}catch(e){}}
+const LV=['','⚠','✖'];
+function logRows(list,withCount){if(!list.length)return '<div class="empty" style="padding:6px 12px">Keine Einträge.</div>';
+ return list.map(e=>{const m=esc(e.m).replace(/^\[([^\]]+)\]/,'<b>$1</b>');return '<div class="lr l'+(e.l||0)+(/^\[Start\]/.test(e.m)?' st':'')+(e.l?' lx':'')+'" title="'+esc(e.m)+'"><span class="lt">'+esc(e.t)+'</span><span class="lv">'+(LV[e.l]||'')+'</span><span class="lm">'+m+'</span>'+(withCount&&e.n>1?'<span class="ln">'+e.n+'×</span>':'')+'</div>'}).join('')}
+async function logLoad(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();let l=j.entries||[];if($('#logFilter').value==='1')l=l.filter(e=>e.l>0);$('#logBox').innerHTML=logRows(l,0)}catch(e){}}
+async function errLoad(){try{const j=await (await fetch('/api/log?err=1',{cache:'no-store'})).json();
+ $('#e_crash').textContent=j.crash;$('#e_wdt').textContent=j.wdt;$('#e_brown').textContent=j.brown;$('#e_wifi').textContent=j.wifi;
+ $('#errBox').innerHTML=j.entries&&j.entries.length?logRows(j.entries,1):'<div class="empty" style="padding:6px 12px">Keine Warnungen oder Fehler gespeichert. 👍</div>'}catch(e){}}
+async function errClear(){if(!confirm('Fehlerprotokoll und Zähler leeren?'))return;await fetch('/api/log?err=1&clear=1',{method:'POST'});toast('Fehlerprotokoll geleert');errLoad();logLoad()}
 async function logClear(){if(!confirm('Protokoll leeren?'))return;await fetch('/api/log?clear=1',{method:'POST'});toast('Protokoll geleert');logLoad()}
-setInterval(()=>{if(curTab()==='sys'&&$('#logAuto').checked&&!document.hidden)logLoad()},5000);
+setInterval(()=>{if(curTab()==='sys'&&$('#logAuto').checked&&!document.hidden){logLoad();errLoad()}},5000);
 
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
- $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys')logLoad()}
+ $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 function curTab(){return(location.hash||'#start').slice(1)}
 function setDirty(v){dirty=v;$('#savebar').classList.toggle('show',v&&FORM_TABS.includes(curTab()))}
@@ -554,6 +569,7 @@ async function poll(){try{const s=await (await fetch('/api/status',{cache:'no-st
  if(s.ringing!==lastRing){lastRing=s.ringing;plLoad().then(()=>{if(s.ringing)poll()})}else if(curTab()==='plan'&&!document.querySelector('.modal.open'))plLoad();
  cyCur=s.cycle||0;$('#s_cy').textContent=CY_NAMES[cyCur]||'–';$('#qcy').classList.toggle('on',cyCur===1);
  $('#s_wifi').textContent=s.ssid?(s.ssid+' ('+s.rssi+' dBm)'):'nicht verbunden';$('#s_up').textContent=up(s.uptime);
+ {const e=$('#s_err');const w=s.warn||0,f=s.errors||0;e.innerHTML=(!w&&!f)?'keine Fehler ✓':'<a href="#sys" style="color:'+(f?'#ef6461':'#e6b35a')+'">'+(f?f+' Fehler':'')+(f&&w?', ':'')+(w?w+' Warnung'+(w>1?'en':''):'')+'</a>'}
  $('#w_ssid').textContent=s.ssid||'–';$('#w_rssi').textContent=s.ssid?s.rssi+' dBm':'–';$('#w_ip').textContent=s.ip;
  $('#y_fw').textContent='v'+s.fw;$('#u_fw').textContent='v'+s.fw+(s.part?' ('+s.part+')':'');
  $('#u_ota').textContent=s.ota?'ja':'nein';$('#u_warn').style.display=s.ota?'none':'';$('#u_btn').disabled=!s.ota||updBusy;$('#u_pwrow').style.display=s.upd_pw?'':'none';$('#z_state').textContent=s.web_pw?'gesetzt ✓':'keins – jeder im WLAN hat Zugriff';$('#z_off').style.display=s.web_pw?'':'none';$('#y_oled').textContent=s.oled?'1,3" SH1106':'0,96" SSD1306';$('#y_heap').textContent=Math.round(s.heap/1024)+' kB';$('#y_wr').textContent=(s.wifi_reconnects||0)+(s.wifi_reason?' (letzter Grund '+s.wifi_reason+')':'');$('#y_up').textContent=up(s.uptime);

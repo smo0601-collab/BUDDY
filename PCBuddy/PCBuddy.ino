@@ -129,8 +129,17 @@ struct Melody { const char* name; const Note* n; uint8_t len; };
 // ---- Protokoll (Ringpuffer im RTC-Speicher) ----
 #define LOG_N   64
 #define LOG_LEN 72
-struct LogEntry { uint32_t t; uint32_t up; uint16_t boot; char m[LOG_LEN]; };   // t = Unix-Zeit (0 = noch unbekannt)
+#define LOG_INFO 0
+#define LOG_WARN 1
+#define LOG_ERR  2
+struct LogEntry { uint32_t t; uint32_t up; uint16_t boot; uint8_t lvl; char m[LOG_LEN]; };   // t = Unix-Zeit (0 = noch unbekannt)
 struct LogBuf   { uint32_t magic; uint16_t head, count, boot; LogEntry e[LOG_N]; };
+// Fehlerprotokoll: Warnungen + Fehler, im Flash (übersteht auch Strom weg)
+#define ERR_N   30
+#define ERR_LEN 64
+struct ErrEntry { uint32_t t; uint32_t up; uint16_t boot; uint16_t count; uint8_t lvl; char m[ERR_LEN]; };
+struct ErrStore { uint16_t ver, head, count, pad; uint32_t crash, wdt, brown, wifi; ErrEntry e[ERR_N]; };
+struct CrashCtx { uint32_t magic, up, heapMin, heapNow; uint8_t mode; char last[48]; };   // was zuletzt los war (RTC)
 
 Settings    cfg;
 Preferences prefs;
@@ -317,13 +326,39 @@ bool wifiOk()    { return WiFi.status() == WL_CONNECTED; }
 void touchActivity() { lastActivity = millis(); }
 
 // =====================================================================
-//  Protokoll
-//  Ringpuffer mit den letzten LOG_N Ereignissen. Liegt im RTC-Speicher und übersteht
-//  dadurch Neustarts, Abstürze und Updates (nicht aber Strom weg).
+//  Protokoll + Fehlerprotokoll
+//  - Protokoll: Ringpuffer der letzten LOG_N Ereignisse im RTC-Speicher (übersteht Neustarts/Abstürze).
+//  - Fehlerprotokoll: Warnungen und Fehler zusätzlich im Flash (NVS, übersteht auch "Strom weg"),
+//    gleiche Meldungen werden zusammengefasst, gespeichert wird höchstens alle 30 s.
+//  - Absturz-Umgebung: was zuletzt los war (Anzeige, Laufzeit, Speicher, letzte Meldung) im RTC-Speicher.
 // =====================================================================
-RTC_NOINIT_ATTR LogBuf logRing;
+RTC_NOINIT_ATTR LogBuf   logRing;
+RTC_NOINIT_ATTR CrashCtx crashCtx;
 portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
-#define LOG_MAGIC 0x50424C31
+#define LOG_MAGIC   0x50424C32
+#define CRASH_MAGIC 0x43524153
+ErrStore errs;
+bool     errDirty = false;
+uint32_t errSavedAt = 0;
+uint16_t bootWarn = 0, bootErr = 0;      // seit diesem Start
+
+void errLoad() {
+  Preferences p;
+  memset(&errs, 0, sizeof(errs));
+  if (p.begin("pcberr", false)) {
+    if (p.getBytesLength("st") == sizeof(errs)) p.getBytes("st", &errs, sizeof(errs));
+    p.end();
+  }
+  if (errs.ver != 1 || errs.head >= ERR_N || errs.count > ERR_N) { memset(&errs, 0, sizeof(errs)); errs.ver = 1; }
+}
+
+void errSave() {
+  ErrStore copy;
+  portENTER_CRITICAL(&logMux); copy = errs; errDirty = false; portEXIT_CRITICAL(&logMux);
+  Preferences p;
+  if (p.begin("pcberr", false)) { p.putBytes("st", &copy, sizeof(copy)); p.end(); }
+  errSavedAt = millis();
+}
 
 void logInit() {
   if (logRing.magic != LOG_MAGIC || logRing.head >= LOG_N || logRing.count > LOG_N) {
@@ -331,13 +366,48 @@ void logInit() {
     logRing.magic = LOG_MAGIC;
   }
   logRing.boot++;
+  errLoad();
 }
 
-void logAdd(const char* msg) {
+// Vergleich ohne Ziffern: "[Touch] 5 Störimpulse" und "[Touch] 12 Störimpulse" gelten als gleich
+bool errSame(const char* a, const char* b) {
+  while (*a || *b) {
+    while (isDigit(*a)) a++;
+    while (isDigit(*b)) b++;
+    if (*a != *b) return false;
+    if (!*a) return true;
+    a++; b++;
+  }
+  return true;
+}
+
+void errAdd(uint8_t lvl, const char* msg, uint32_t t) {
+  portENTER_CRITICAL(&logMux);
+  int last = (errs.head + ERR_N - 1) % ERR_N;
+  ErrEntry* e = nullptr;
+  if (errs.count && errs.e[last].boot == logRing.boot && errSame(errs.e[last].m, msg)) {
+    e = &errs.e[last];
+    if (e->count < 65535) e->count++;
+  } else {
+    e = &errs.e[errs.head];
+    memset(e, 0, sizeof(*e));
+    e->count = 1;
+    errs.head = (errs.head + 1) % ERR_N;
+    if (errs.count < ERR_N) errs.count++;
+  }
+  e->t = t; e->up = millis(); e->boot = logRing.boot; e->lvl = max(e->lvl, lvl);
+  size_t n = strlen(msg);
+  if (n > ERR_LEN - 1) { n = ERR_LEN - 1; while (n > 0 && ((uint8_t)msg[n] & 0xC0) == 0x80) n--; }
+  memcpy(e->m, msg, n); e->m[n] = 0;
+  errDirty = true;
+  portEXIT_CRITICAL(&logMux);
+}
+
+void logAdd(uint8_t lvl, const char* msg) {
   uint32_t t = time(nullptr) > 1700000000 ? (uint32_t)time(nullptr) : 0;
   portENTER_CRITICAL(&logMux);
   LogEntry& e = logRing.e[logRing.head];
-  e.t = t; e.up = millis(); e.boot = logRing.boot;
+  e.t = t; e.up = millis(); e.boot = logRing.boot; e.lvl = lvl;
   size_t n = strlen(msg);
   if (n > LOG_LEN - 1) {                               // UTF-8-sicher kürzen
     n = LOG_LEN - 1;
@@ -346,18 +416,25 @@ void logAdd(const char* msg) {
   memcpy(e.m, msg, n); e.m[n] = 0;
   logRing.head = (logRing.head + 1) % LOG_N;
   if (logRing.count < LOG_N) logRing.count++;
+  strncpy(crashCtx.last, msg, sizeof(crashCtx.last) - 1); crashCtx.last[sizeof(crashCtx.last) - 1] = 0;
+  if (lvl == LOG_WARN) bootWarn++;
+  if (lvl == LOG_ERR) bootErr++;
   portEXIT_CRITICAL(&logMux);
+  if (lvl >= LOG_WARN) errAdd(lvl, msg, t);
 }
 
-// wie Serial.printf, schreibt zusätzlich ins Protokoll
-void plog(const char* fmt, ...) {
+void vplog(uint8_t lvl, const char* fmt, va_list ap) {
   char b[160];
-  va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof(b), fmt, ap); va_end(ap);
+  vsnprintf(b, sizeof(b), fmt, ap);
   size_t n = strlen(b);
   while (n && (b[n - 1] == '\n' || b[n - 1] == '\r')) b[--n] = 0;
-  Serial.println(b);
-  logAdd(b);
+  Serial.printf("%s%s\n", lvl == LOG_ERR ? "FEHLER " : lvl == LOG_WARN ? "WARNUNG " : "", b);
+  logAdd(lvl, b);
 }
+// wie Serial.printf, schreibt zusätzlich ins Protokoll (pwarn/perr auch ins Fehlerprotokoll)
+void plog(const char* fmt, ...)  { va_list ap; va_start(ap, fmt); vplog(LOG_INFO, fmt, ap); va_end(ap); }
+void pwarn(const char* fmt, ...) { va_list ap; va_start(ap, fmt); vplog(LOG_WARN, fmt, ap); va_end(ap); }
+void perr(const char* fmt, ...)  { va_list ap; va_start(ap, fmt); vplog(LOG_ERR, fmt, ap); va_end(ap); }
 
 const char* resetReasonText() {
   switch (esp_reset_reason()) {
@@ -374,35 +451,128 @@ const char* resetReasonText() {
   }
 }
 
-String logTime(const LogEntry& e) {
-  char b[32];
-  if (e.t) { time_t t = e.t; struct tm lt; localtime_r(&t, &lt); strftime(b, sizeof(b), "%d.%m. %H:%M:%S", &lt); }
-  else snprintf(b, sizeof(b), "Start+%lus", (unsigned long)(e.up / 1000));
+String durText(uint32_t sec) {
+  char b[24];
+  if (sec < 120) snprintf(b, sizeof(b), "%lu s", (unsigned long)sec);
+  else if (sec < 7200) snprintf(b, sizeof(b), "%lu min", (unsigned long)(sec / 60));
+  else if (sec < 172800) snprintf(b, sizeof(b), "%lu h", (unsigned long)(sec / 3600));
+  else snprintf(b, sizeof(b), "%lu Tage", (unsigned long)(sec / 86400));
   return b;
 }
 
+// beim Start: Startgrund protokollieren, bei Absturz/Watchdog/Brownout mit Umgebung als Fehler
+void logBoot() {
+  esp_reset_reason_t r = esp_reset_reason();
+  bool bad = r == ESP_RST_PANIC || r == ESP_RST_INT_WDT || r == ESP_RST_TASK_WDT || r == ESP_RST_WDT || r == ESP_RST_BROWNOUT;
+  if (r == ESP_RST_PANIC) errs.crash++;
+  else if (r == ESP_RST_BROWNOUT) errs.brown++;
+  else if (bad) errs.wdt++;
+  CrashCtx before = crashCtx;                           // sichern, bevor neue Meldungen "last" überschreiben
+  before.last[sizeof(before.last) - 1] = 0;
+  if (!bad) plog("[Start] PCBuddy v" FW_VERSION " - %s", resetReasonText());
+  else {
+    perr("[Start] PCBuddy v" FW_VERSION " - %s", resetReasonText());
+    if (before.magic == CRASH_MAGIC) {
+      uint8_t m = before.mode < (sizeof(MODE_NAMES) / sizeof(MODE_NAMES[0])) ? before.mode : 0;
+      perr("[Absturz] zuvor: %s, Laufzeit %s, frei %lu KB (min. %lu KB)", MODE_NAMES[m], durText(before.up / 1000).c_str(),
+           (unsigned long)(before.heapNow / 1024), (unsigned long)(before.heapMin / 1024));
+      if (before.last[0]) perr("[Absturz] letzte Meldung: %s", before.last);
+    }
+  }
+  memset(&crashCtx, 0, sizeof(crashCtx));
+  crashCtx.magic = CRASH_MAGIC;
+  if (bad) errSave();                                   // sofort sichern – falls gleich wieder etwas passiert
+}
+
+// Neustart mit vorher gesichertem Fehlerprotokoll
+void safeRestart() {
+  if (errDirty) errSave();
+  delay(20);
+  ESP.restart();
+}
+
+// im loop(): Absturz-Umgebung mitschreiben, Speicher überwachen, Fehlerprotokoll sichern, Zeiten nachtragen
+void logLoop() {
+  static uint32_t lastCtx = 0, lastHeap = 0;
+  static bool heapWarned = false, timesFixed = false;
+  if (since(lastCtx) >= 1000) {
+    lastCtx = millis();
+    crashCtx.up = millis(); crashCtx.mode = (uint8_t)mode;
+    crashCtx.heapNow = ESP.getFreeHeap(); crashCtx.heapMin = ESP.getMinFreeHeap();
+  }
+  if (since(lastHeap) >= 10000) {
+    lastHeap = millis();
+    uint32_t fr = ESP.getFreeHeap();
+    if (!heapWarned && fr < 25000) { heapWarned = true; pwarn("[Speicher] nur noch %lu KB frei", (unsigned long)(fr / 1024)); }
+    if (heapWarned && fr > 40000) heapWarned = false;
+  }
+  if (!timesFixed && timeValid()) {                    // Einträge vor dem Uhrzeit-Abgleich bekommen ihre Uhrzeit
+    timesFixed = true;
+    uint32_t now = (uint32_t)time(nullptr), ms = millis();
+    portENTER_CRITICAL(&logMux);
+    for (int i = 0; i < LOG_N; i++) { LogEntry& e = logRing.e[i]; if (e.boot == logRing.boot && !e.t) e.t = now - (ms - e.up) / 1000; }
+    for (int i = 0; i < ERR_N; i++) { ErrEntry& e = errs.e[i]; if (e.boot == logRing.boot && !e.t && e.count) { e.t = now - (ms - e.up) / 1000; errDirty = true; } }
+    portEXIT_CRITICAL(&logMux);
+  }
+  if (errDirty && (!errSavedAt || since(errSavedAt) > 30000)) errSave();
+}
+
+String logTimeT(uint32_t t, uint32_t up) {
+  char b[32];
+  if (t) { time_t tt = t; struct tm lt; localtime_r(&tt, &lt); strftime(b, sizeof(b), "%d.%m. %H:%M:%S", &lt); }
+  else snprintf(b, sizeof(b), "Start+%lus", (unsigned long)(up / 1000));
+  return b;
+}
+String logTime(const LogEntry& e) { return logTimeT(e.t, e.up); }
+
 void sendJson(const String& s, int code = 200);
 void sendOk();
-// JSON (neueste zuerst) bzw. Text zum Herunterladen
+// /api/log: Protokoll (neueste zuerst) · ?err=1 Fehlerprotokoll · ?txt=1 als Textdatei · ?clear=1 leeren
 void handleLog() {
+  bool err = server.hasArg("err"), txt = server.hasArg("txt");
   if (server.hasArg("clear")) {
-    portENTER_CRITICAL(&logMux); logRing.head = 0; logRing.count = 0; portEXIT_CRITICAL(&logMux);
-    plog("[Protokoll] geleert");
+    if (err) {
+      portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 1; portEXIT_CRITICAL(&logMux);
+      errSave();
+      plog("[Fehlerprotokoll] geleert");
+    } else {
+      portENTER_CRITICAL(&logMux); logRing.head = 0; logRing.count = 0; portEXIT_CRITICAL(&logMux);
+      plog("[Protokoll] geleert");
+    }
     sendOk(); return;
   }
-  bool txt = server.hasArg("txt");
+  static const char* const LVL[3] = {"", "WARNUNG ", "FEHLER  "};
   String o; o.reserve(txt ? 5200 : 6400);
-  if (!txt) o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"entries\":[";
-  else o = "PCBuddy " FW_VERSION " - Protokoll (" + cfg.host + ")\r\n";
-  for (int k = 0; k < logRing.count; k++) {
-    int i = (logRing.head - 1 - k + LOG_N) % LOG_N;
-    LogEntry e; portENTER_CRITICAL(&logMux); e = logRing.e[i]; portEXIT_CRITICAL(&logMux);
-    if (txt) { o += logTime(e) + "  " + String(e.m) + "\r\n"; continue; }
-    if (k) o += ",";
-    o += "{\"t\":\"" + logTime(e) + "\",\"b\":" + String(e.boot) + ",\"m\":\"" + jsonEsc(e.m) + "\"}";
+  if (err) {
+    if (!txt) {
+      o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"crash\":" + String(errs.crash) + ",\"wdt\":" + String(errs.wdt) +
+          ",\"brown\":" + String(errs.brown) + ",\"wifi\":" + String(errs.wifi) + ",\"entries\":[";
+    } else {
+      o = "PCBuddy " FW_VERSION " - Fehlerprotokoll (" + cfg.host + ")\r\nAbstürze " + String(errs.crash) + ", Watchdog " + String(errs.wdt) +
+          ", Spannungseinbrüche " + String(errs.brown) + ", WLAN-Abbrüche " + String(errs.wifi) + "\r\n\r\n";
+    }
+    for (int k = 0; k < errs.count; k++) {
+      int i = (errs.head - 1 - k + ERR_N) % ERR_N;
+      ErrEntry e; portENTER_CRITICAL(&logMux); e = errs.e[i]; portEXIT_CRITICAL(&logMux);
+      String cnt = e.count > 1 ? String(" (") + e.count + "x)" : String("");
+      if (txt) { o += logTimeT(e.t, e.up) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + e.m + cnt + "\r\n"; continue; }
+      if (k) o += ",";
+      o += "{\"t\":\"" + logTimeT(e.t, e.up) + "\",\"b\":" + String(e.boot) + ",\"l\":" + String(e.lvl) + ",\"n\":" + String(e.count) +
+           ",\"m\":\"" + jsonEsc(e.m) + "\"}";
+    }
+  } else {
+    if (!txt) o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"entries\":[";
+    else o = "PCBuddy " FW_VERSION " - Protokoll (" + cfg.host + ")\r\n";
+    for (int k = 0; k < logRing.count; k++) {
+      int i = (logRing.head - 1 - k + LOG_N) % LOG_N;
+      LogEntry e; portENTER_CRITICAL(&logMux); e = logRing.e[i]; portEXIT_CRITICAL(&logMux);
+      if (txt) { o += logTime(e) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + String(e.m) + "\r\n"; continue; }
+      if (k) o += ",";
+      o += "{\"t\":\"" + logTime(e) + "\",\"b\":" + String(e.boot) + ",\"l\":" + String(e.lvl) + ",\"m\":\"" + jsonEsc(e.m) + "\"}";
+    }
   }
   if (txt) {
-    server.sendHeader("Content-Disposition", "attachment; filename=\"pcbuddy-protokoll.txt\"");
+    server.sendHeader("Content-Disposition", err ? "attachment; filename=\"pcbuddy-fehlerprotokoll.txt\"" : "attachment; filename=\"pcbuddy-protokoll.txt\"");
     server.send(200, "text/plain; charset=utf-8", o);
   } else { o += "]}"; sendJson(o); }
 }
@@ -520,6 +690,9 @@ void factoryReset() {
   prefs.begin("pcbuddy", false);
   prefs.clear();
   prefs.end();
+  Preferences p;                                        // Fehlerprotokoll gehört auch zu den Daten
+  if (p.begin("pcberr", false)) { p.clear(); p.end(); }
+  portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 1; errDirty = false; portEXIT_CRITICAL(&logMux);
 }
 
 // =====================================================================
@@ -790,7 +963,7 @@ void sh1106Check(const char* why) {
   }
   oledStatusMode = 1;
   static uint32_t lastLog = 0;
-  if (!lastLog || since(lastLog) > 60000) { lastLog = millis(); plog("[OLED] Display war aus%s - wieder an (%lu x)", why, (unsigned long)oledHeals); }
+  if (!lastLog || since(lastLog) > 60000) { lastLog = millis(); pwarn("[OLED] Display war aus%s - wieder an (%lu x)", why, (unsigned long)oledHeals); }
 }
 
 void displayHealth() {
@@ -803,7 +976,7 @@ void displayHealth() {
     lastI2CCheck = millis();
     Wire.beginTransmission(oledAddr);
     if (Wire.endTransmission() != 0) {
-      plog("[OLED] keine Antwort - I2C und Display neu starten");
+      perr("[OLED] keine Antwort - I2C und Display neu starten");
       Wire.end();
       Wire.begin(PIN_SDA, PIN_SCL);
       d->begin();
@@ -1318,7 +1491,7 @@ void fetchWeather() {
       }
     }
   } else {
-    plog("[Wetter] HTTP-Fehler %d\n", code);
+    pwarn("[Wetter] HTTP-Fehler %d\n", code);
   }
   http.end();
 }
@@ -3462,8 +3635,8 @@ void glitchLog(const char* why) {
   static uint32_t last = 0, pending = 0;
   pending++;
   if (last && since(last) < 10000) return;
-  if (pending == 1) plog("[Touch] Störimpuls ignoriert (%s)", why);
-  else plog("[Touch] %lu Störimpulse ignoriert (zuletzt %s)", (unsigned long)pending, why);
+  if (pending == 1) pwarn("[Touch] Störimpuls ignoriert (%s)", why);
+  else pwarn("[Touch] %lu Störimpulse ignoriert (zuletzt %s)", (unsigned long)pending, why);
   last = millis(); pending = 0;
 }
 
@@ -3581,7 +3754,7 @@ bool authOk() {                                // false = Anmeldung angefordert 
   static uint32_t lastFail = 0;
   if (server.hasHeader("Authorization") && since(lastFail) > 10000) {   // nur echte Fehlversuche, max. alle 10 s
     lastFail = millis();
-    plog("[Zugang] falsches Passwort von %s", server.client().remoteIP().toString().c_str());
+    pwarn("[Zugang] falsches Passwort von %s", server.client().remoteIP().toString().c_str());
   }
   server.requestAuthentication(BASIC_AUTH, DEVICE_NAME, "{\"ok\":false,\"err\":\"Anmeldung erforderlich\"}");
   return false;
@@ -3648,6 +3821,7 @@ void handleUpdateDone() {
   } else {
     sendJson("{\"ok\":false,\"err\":\"" + jsonEsc(updErr.length() ? updErr : String("unbekannter Fehler")) + "\"}", 400);
     showMsg("Update fehlgeschlagen", updErr, "", 5000);
+    perr("[Update] fehlgeschlagen: %s", updErr.length() ? updErr.c_str() : "unbekannt");
   }
 }
 
@@ -3662,7 +3836,7 @@ void startArduinoOta() {
     if (pct != updPct) { updPct = pct; updateScreenNow(); }
   });
   ArduinoOTA.onEnd([]() { updOk = true; updPct = 100; updateScreenNow(); });
-  ArduinoOTA.onError([](ota_error_t e) { updErr = "OTA-Fehler " + String((int)e); updateScreenNow(); restartAt = millis() + 4000; });
+  ArduinoOTA.onError([](ota_error_t e) { updErr = "OTA-Fehler " + String((int)e); perr("[Update] Arduino-OTA-Fehler %d", (int)e); updateScreenNow(); restartAt = millis() + 4000; });
   ArduinoOTA.begin();
   otaStarted = true;
   plog("[OTA] bereit: %s.local:3232\n", cfg.host.c_str());
@@ -3790,7 +3964,7 @@ void wifiWatchdog() {
   uint32_t now = millis();
   if (wifiForce) {                        // verbunden, aber tot -> neu aufbauen
     wifiForce = false;
-    plog("[WLAN] verbunden, aber kein Netz (DNS) - baue neu auf");
+    pwarn("[WLAN] verbunden, aber kein Netz (DNS) - baue neu auf");
     WiFi.disconnect(false);
     wifiLostSince = now - 10001;
     wifiLastTry = 0;
@@ -3801,12 +3975,12 @@ void wifiWatchdog() {
     wifiLostSince = 0; wifiTries = 0;
     return;
   }
-  if (!wifiLostSince) { wifiLostSince = now; plog("[WLAN] Verbindung verloren (Grund %d)\n", wifiLastReason); return; }
+  if (!wifiLostSince) { wifiLostSince = now; errs.wifi++; pwarn("[WLAN] Verbindung verloren (Grund %d)", wifiLastReason); return; }
   uint32_t lost = now - wifiLostSince;
   if (lost > WIFI_RESTART_AFTER_MS) {
-    plog("[WLAN] seit langem keine Verbindung - Neustart");
+    perr("[WLAN] seit langem keine Verbindung - Neustart");
     delay(100);
-    ESP.restart();
+    safeRestart();
   }
   if (lost < 10000) return;               // erst der eingebauten Neuverbindung eine Chance geben
   uint32_t interval = min<uint32_t>(60000, 15000 + wifiTries * 5000);
@@ -3815,7 +3989,7 @@ void wifiWatchdog() {
   wifiTries++;
   wifiReconnects++;
   if (wifiTries % 4 == 0) {               // Treiber hängt? komplett neu starten
-    plog("[WLAN] Treiber-Reset");
+    pwarn("[WLAN] Treiber-Reset");
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     delay(300);
@@ -3891,6 +4065,7 @@ void handleStatus() {
   j += ",\"upd_pw\":" + String(cfg.updPw.length() ? "true" : "false");
   j += ",\"web_pw\":" + String(cfg.webPw.length() ? "true" : "false");
   j += ",\"oled_heals\":" + String((unsigned long)oledHeals);
+  j += ",\"warn\":" + String(bootWarn) + ",\"errors\":" + String(bootErr) + ",\"err_saved\":" + String(errs.count);
   j += ",\"city\":\"" + jsonEsc(cfg.city) + "\"";
   j += ",\"ringing\":\"" + String(ringKind == 1 ? "alarm" : ringKind == 2 ? "event" : "") + "\"";
   j += ",\"ring_test\":" + String(ringing() && ringTest ? "true" : "false");
@@ -4481,7 +4656,7 @@ void handleSerialCmd(String line) {
   }
   else if (cmd == "spruch") { if (arg == "show" || arg == "zeigen") spShow(); else Serial.println(spruchHeute()); return; }
   else if (cmd == "portal") startPortal();
-  else if (cmd == "restart") ESP.restart();
+  else if (cmd == "restart") safeRestart();
   else if (cmd == "status") {
     Serial.printf("mode=%s emotion=%s ip=%s host=%s.local quiet=%d bright=%d\n", MODE_NAMES[mode], EMO_NAMES[emo],
                   WiFi.localIP().toString().c_str(), cfg.host.c_str(), quietNow, panelLevel);
@@ -4575,7 +4750,7 @@ void setup() {
   delay(50);
   Serial.println();
   logInit();
-  plog("[Start] PCBuddy v" FW_VERSION " - %s", resetReasonText());
+  logBoot();
 
   // Pulldown: ist der Sensor lose oder die Leitung offen, gibt es keine Geister-Berührungen
   if (PIN_TOUCH >= 0)  pinMode(PIN_TOUCH, TOUCH_ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP);
@@ -4608,7 +4783,7 @@ void setup() {
     startMdns();
     showMsg("Verbunden!", WiFi.localIP().toString(), cfg.host + ".local", 4000);
   } else {
-    plog("[WLAN] Verbindung fehlgeschlagen - Offline-Modus");
+    perr("[WLAN] Verbindung fehlgeschlagen - Offline-Modus");
     showMsg("Offline-Modus", "WLAN nicht erreichbar", "5 s halten = Setup", 4000);
   }
 
@@ -4640,7 +4815,7 @@ void loop() {
   if (ok && !wasOk) wifiOnReconnected();
   wasOk = ok;
 
-  if (portalActive && cfg.ssid.length() && since(portalSince) > 600000UL) ESP.restart();
+  if (portalActive && cfg.ssid.length() && since(portalSince) > 600000UL) safeRestart();
 
   // Ruhemodus nach Zeitplan / manuell
   static uint32_t lastQuietCheck = 0;
@@ -4672,6 +4847,7 @@ void loop() {
   planLoop();
   spruchLoop();
   { static bool tLogged = false; if (!tLogged && timeValid()) { tLogged = true; plog("[Zeit] Uhrzeit synchronisiert"); } }
+  logLoop();
   ringLoop(now);
   if (ckPreview >= 0 && mode != M_CLOCK && mode != M_MSG) ckPreview = -1;   // Vorschau endet mit der Uhr
   if (mode == M_INFO && cfg.infoAuto && since(infoOpenedAt) > cfg.infoAuto * 60000UL) {
@@ -4685,6 +4861,6 @@ void loop() {
   static uint32_t lastFrame = 0;
   if (since(lastFrame) >= 33) { lastFrame = now; render(now); }
 
-  if (restartAt && (int32_t)(now - restartAt) > 0) { delay(100); ESP.restart(); }
+  if (restartAt && (int32_t)(now - restartAt) > 0) { delay(100); safeRestart(); }
   delay(1);
 }

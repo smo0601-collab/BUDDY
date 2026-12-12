@@ -2,6 +2,20 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.13.0
+
+- **Neu: Fehlerprotokoll** (System → Fehlerprotokoll): Warnungen und Fehler werden zusätzlich im Flash gespeichert und
+  bleiben **auch ohne Strom** erhalten (die letzten 30; gleiche Meldungen werden zusammengefasst, gespeichert wird
+  höchstens alle 30 s, vor Neustarts sofort).
+- Zähler über alle Neustarts: **Abstürze, Watchdog, Spannungseinbrüche, WLAN-Abbrüche**.
+- Nach einem Absturz/Watchdog/Spannungseinbruch: **was zuletzt los war** – Anzeige, Laufzeit, freier Speicher (und
+  Minimum) sowie die letzte Meldung davor.
+- Protokoll: Einträge sind jetzt **Info, Warnung (⚠) oder Fehler (✖)**, Filter „nur Warnungen & Fehler“; Einträge aus der
+  Zeit vor dem Uhrzeit-Abgleich bekommen nachträglich ihre Uhrzeit.
+- Warnung bei wenig freiem Speicher. Startseite: „Seit Start“ zeigt Fehler/Warnungen seit dem letzten Start.
+- Werkseinstellungen leeren auch das Fehlerprotokoll.
+- API: `/api/log?err=1` (JSON mit Zählern, `&txt=1` als Datei, `&clear=1` leeren); Status `warn`, `errors`, `err_saved`.
+
 ## v1.12.1
 
 - **Behoben: kurze Bildaussetzer am 1,3"-Display (SH1106) etwa alle 15–30 Sekunden.** Das Display bekam vorsorglich
