@@ -207,6 +207,16 @@ Läuft PCBuddy bereits mit dem richtigen Partitionsschema, lade einfach die Date
 
 Später lässt sich das Setup jederzeit wieder öffnen: **5 Sekunden auf den Touch-Sensor halten**.
 
+### Protokoll
+
+<img src="docs/img/protokoll.png" alt="Protokoll im Dashboard" width="760">
+
+Unter **System → Protokoll** stehen die letzten 64 Ereignisse, neueste zuerst: Start mit **Startgrund**
+(Einschalten, Neustart/Update, Absturz, Watchdog, Spannungseinbruch), WLAN-Verbindungen und -Abbrüche, Uhrzeit-Sync,
+Touch-Gesten und gefilterte Störimpulse, wodurch die Info-Folien geöffnet wurden, Ruhemodus, Wecker, Spruch des Tages,
+Updates, gespeicherte Einstellungen und falsche Passwörter. Das Protokoll übersteht Neustarts und Abstürze (nicht aber
+„Strom weg“), lässt sich als Textdatei **herunterladen** und **leeren**. Hilfreich, wenn sich PCBuddy „von selbst“ verhält.
+
 ### Dashboard-Passwort
 
 Ist ein Passwort gesetzt, fragt der Browser beim Öffnen des Dashboards nach **Benutzer `admin`** und dem Passwort.
@@ -324,7 +334,7 @@ Im Browser unter **http://pcbuddy.local**. Die Oberfläche läuft komplett auf d
 | **Ruhemodus** | Zeitplan, Helligkeit, Anzeige, Ton/Vibration |
 | **Ort & Zeit** | Ortssuche fürs Wetter, Zeitzone, Gerätename |
 | **WLAN** | Verbindung anzeigen, Netz wechseln |
-| **System** | Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
+| **System** | Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
 
 Geänderte Einstellungen erkennt das Dashboard selbst und blendet eine *Speichern*-Leiste ein. Jeder Tab hat eine eigene
 Adresse, z. B. `http://pcbuddy.local/#text`.
@@ -393,6 +403,7 @@ Invoke-RestMethod "http://pcbuddy.local/api/notify?text=Kaffee%20ist%20fertig"
 | `pcbuddy.local` geht nicht | Die IP-Adresse aus dem Display oder der Info-Folie verwenden (manche Android-Geräte können kein `.local`) |
 | 1,3"-Display geht beim Piepen aus | Die Firmware stellt es automatisch wieder her. Dauerhaft besser: 100 Ω vor den Buzzer, Kondensator ans Display, Display an 5V. |
 | Neigungssensor reagiert falsch | *Anzeige → Sensor-Test (live)* ansehen. SW-520D senkrecht einbauen, Empfindlichkeit anpassen. |
+| Etwas passiert „von selbst“ | *System → Protokoll* ansehen: dort steht, was wann ausgelöst hat (z. B. „2x getippt“, Störimpulse, Neustart mit Grund). |
 | Info-Folie geht von selbst an | Ab v1.8.1 werden Touch-Störimpulse gefiltert. Passiert es weiter: im Sensor-Test (*Anzeige*) die Zahl der Störimpulse beobachten, das Touch-Kabel kurz halten und weg vom Motor führen, einen 100-nF-Kondensator an VCC/GND des TTP223 setzen. Notfalls *Info-Folien automatisch schließen* einstellen. |
 | Keine serielle Ausgabe | **USB CDC On Boot: Enabled** einstellen |
 | Wecker klingelt nicht | Im Dashboard unter *Wecker & Termine* prüfen, ob „nächster: …“ angezeigt wird. Steht oben ein Hinweis zur Uhrzeit, fehlt die Internet-Zeit (NTP). Mit *Testen* Ton und Gesicht prüfen. |
@@ -427,7 +438,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.11.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.12.0**.
 
 ## Lizenz
 

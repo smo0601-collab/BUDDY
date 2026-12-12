@@ -78,7 +78,8 @@ struct Settings {
   bool    spOn = false;
   uint16_t spFrom = 7 * 60, spTo = 20 * 60;   // Zeitfenster (Minuten ab 0:00)
   uint8_t spEvery = 60;              // alle … Minuten wiederholen (0 = einmal am Tag)
-  uint8_t spMode = 0;                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
+  uint8_t spMode = 0;
+  bool    slSpruch = true;           // Info-Folie "Spruch des Tages" (nur wenn Spruch an)                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
   String  spList;                    // eigene Sprüche, einer pro Zeile ("24.12. Text" = nur an dem Tag)
 };
 
@@ -125,6 +126,11 @@ struct EventEntry {
   char     label[34];
 };
 struct Melody { const char* name; const Note* n; uint8_t len; };
+// ---- Protokoll (Ringpuffer im RTC-Speicher) ----
+#define LOG_N   64
+#define LOG_LEN 72
+struct LogEntry { uint32_t t; uint32_t up; uint16_t boot; char m[LOG_LEN]; };   // t = Unix-Zeit (0 = noch unbekannt)
+struct LogBuf   { uint32_t magic; uint16_t head, count, boot; LogEntry e[LOG_N]; };
 
 Settings    cfg;
 Preferences prefs;
@@ -311,6 +317,97 @@ bool wifiOk()    { return WiFi.status() == WL_CONNECTED; }
 void touchActivity() { lastActivity = millis(); }
 
 // =====================================================================
+//  Protokoll
+//  Ringpuffer mit den letzten LOG_N Ereignissen. Liegt im RTC-Speicher und übersteht
+//  dadurch Neustarts, Abstürze und Updates (nicht aber Strom weg).
+// =====================================================================
+RTC_NOINIT_ATTR LogBuf logRing;
+portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
+#define LOG_MAGIC 0x50424C31
+
+void logInit() {
+  if (logRing.magic != LOG_MAGIC || logRing.head >= LOG_N || logRing.count > LOG_N) {
+    memset(&logRing, 0, sizeof(logRing));
+    logRing.magic = LOG_MAGIC;
+  }
+  logRing.boot++;
+}
+
+void logAdd(const char* msg) {
+  uint32_t t = time(nullptr) > 1700000000 ? (uint32_t)time(nullptr) : 0;
+  portENTER_CRITICAL(&logMux);
+  LogEntry& e = logRing.e[logRing.head];
+  e.t = t; e.up = millis(); e.boot = logRing.boot;
+  size_t n = strlen(msg);
+  if (n > LOG_LEN - 1) {                               // UTF-8-sicher kürzen
+    n = LOG_LEN - 1;
+    while (n > 0 && ((uint8_t)msg[n] & 0xC0) == 0x80) n--;
+  }
+  memcpy(e.m, msg, n); e.m[n] = 0;
+  logRing.head = (logRing.head + 1) % LOG_N;
+  if (logRing.count < LOG_N) logRing.count++;
+  portEXIT_CRITICAL(&logMux);
+}
+
+// wie Serial.printf, schreibt zusätzlich ins Protokoll
+void plog(const char* fmt, ...) {
+  char b[160];
+  va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof(b), fmt, ap); va_end(ap);
+  size_t n = strlen(b);
+  while (n && (b[n - 1] == '\n' || b[n - 1] == '\r')) b[--n] = 0;
+  Serial.println(b);
+  logAdd(b);
+}
+
+const char* resetReasonText() {
+  switch (esp_reset_reason()) {
+    case ESP_RST_POWERON:   return "Einschalten";
+    case ESP_RST_SW:        return "Neustart (Software/Update)";
+    case ESP_RST_PANIC:     return "Absturz";
+    case ESP_RST_INT_WDT:
+    case ESP_RST_TASK_WDT:
+    case ESP_RST_WDT:       return "Watchdog";
+    case ESP_RST_BROWNOUT:  return "Spannungseinbruch (Brownout)";
+    case ESP_RST_DEEPSLEEP: return "Aufwachen";
+    case ESP_RST_EXT:       return "Reset-Taste";
+    default:                return "unbekannt";
+  }
+}
+
+String logTime(const LogEntry& e) {
+  char b[32];
+  if (e.t) { time_t t = e.t; struct tm lt; localtime_r(&t, &lt); strftime(b, sizeof(b), "%d.%m. %H:%M:%S", &lt); }
+  else snprintf(b, sizeof(b), "Start+%lus", (unsigned long)(e.up / 1000));
+  return b;
+}
+
+void sendJson(const String& s, int code = 200);
+void sendOk();
+// JSON (neueste zuerst) bzw. Text zum Herunterladen
+void handleLog() {
+  if (server.hasArg("clear")) {
+    portENTER_CRITICAL(&logMux); logRing.head = 0; logRing.count = 0; portEXIT_CRITICAL(&logMux);
+    plog("[Protokoll] geleert");
+    sendOk(); return;
+  }
+  bool txt = server.hasArg("txt");
+  String o; o.reserve(txt ? 5200 : 6400);
+  if (!txt) o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"entries\":[";
+  else o = "PCBuddy " FW_VERSION " - Protokoll (" + cfg.host + ")\r\n";
+  for (int k = 0; k < logRing.count; k++) {
+    int i = (logRing.head - 1 - k + LOG_N) % LOG_N;
+    LogEntry e; portENTER_CRITICAL(&logMux); e = logRing.e[i]; portEXIT_CRITICAL(&logMux);
+    if (txt) { o += logTime(e) + "  " + String(e.m) + "\r\n"; continue; }
+    if (k) o += ",";
+    o += "{\"t\":\"" + logTime(e) + "\",\"b\":" + String(e.boot) + ",\"m\":\"" + jsonEsc(e.m) + "\"}";
+  }
+  if (txt) {
+    server.sendHeader("Content-Disposition", "attachment; filename=\"pcbuddy-protokoll.txt\"");
+    server.send(200, "text/plain; charset=utf-8", o);
+  } else { o += "]}"; sendJson(o); }
+}
+
+// =====================================================================
 //  Einstellungen (NVS / Preferences)
 // =====================================================================
 void loadSettings() {
@@ -361,6 +458,7 @@ void loadSettings() {
   cfg.spTo        = prefs.getUShort("spTo", 20 * 60) % 1440;
   cfg.spEvery     = prefs.getUChar("spEvery", 60);
   cfg.spMode      = min<uint8_t>(prefs.getUChar("spMode", 0), 2);
+  cfg.slSpruch    = prefs.getBool("slSp", true);
   cfg.spList      = prefs.getString("spList", "");
   prefs.end();
 }
@@ -413,6 +511,7 @@ void saveSettings() {
   prefs.putUShort("spTo", cfg.spTo);
   prefs.putUChar("spEvery", cfg.spEvery);
   prefs.putUChar("spMode", cfg.spMode);
+  prefs.putBool("slSp", cfg.slSpruch);
   prefs.putString("spList", cfg.spList);
   prefs.end();
 }
@@ -640,29 +739,44 @@ void displayReinit() {
   lastReinit = millis();
 }
 
+// Sanft wiederbeleben (SH1106): dieselben Register wie die Init-Sequenz, aber OHNE "Display aus"
+// und gleich mit der aktuellen Helligkeit, danach sofort das aktuelle Bild senden.
+// Hat der Controller durch einen Spannungseinbruch seine Einstellungen verloren, ist er danach wieder da –
+// war alles in Ordnung, sieht man nichts (kein Aufblitzen, kein Helligkeitssprung).
+void displayHeal() {
+  if (!d) return;
+  uint8_t contrast = map(max(panelLevel, 1), 1, 100, 1, 255);
+  d->sendF("cacacaccacacacacacccc", 0xD5, 0x80, 0xA8, 0x3F, 0xD3, 0x00, 0x40, 0x20, 0x00,
+           0xDA, 0x12, 0x81, contrast, 0xD9, 0xF1, 0xDB, 0x40, 0x2E, 0xA4, 0xA6, panelOff ? 0xAE : 0xAF);
+  d->setFlipMode(cfg.flip ? 1 : 0);
+  if (!panelOff) d->sendBuffer();                       // Bildspeicher sofort wieder füllen
+  lastReinit = millis();
+}
+
 void displayHealth() {
   if (mode == M_UPDATE || !d) return;
   if (healAt && (int32_t)(millis() - healAt) >= 0) {   // nach Ton/Vibration
     healAt = 0;
-    if (cfg.oled == 1) displayReinit();
+    if (cfg.oled == 1) displayHeal();
   }
   if (since(lastI2CCheck) > 2000) {                    // antwortet das Display noch?
     lastI2CCheck = millis();
     Wire.beginTransmission(oledAddr);
     if (Wire.endTransmission() != 0) {
-      Serial.println("[OLED] keine Antwort - I2C und Display neu starten");
+      plog("[OLED] keine Antwort - I2C und Display neu starten");
       Wire.end();
       Wire.begin(PIN_SDA, PIN_SCL);
       d->begin();
       displayReinit();
+      if (!panelOff) d->sendBuffer();
     }
   }
-  if (cfg.oled == 1 && since(lastReinit) > 15000) displayReinit();   // vorsorglich
+  if (cfg.oled == 1 && since(lastReinit) > 15000) displayHeal();     // vorsorglich, unsichtbar
 }
 
 void initDisplay() {
   uint8_t addr = probeOled();
-  Serial.printf("[OLED] Typ: %s, I2C-Adresse: 0x%02X%s\n",
+  plog("[OLED] Typ: %s, I2C-Adresse: 0x%02X%s\n",
                 cfg.oled ? "1,3\" SH1106" : "0,96\" SSD1306", addr ? addr : OLED_ADDR, addr ? "" : " (nicht gefunden)");
   if (!addr) addr = OLED_ADDR;
   oledAddr = addr;
@@ -687,7 +801,9 @@ bool quietScheduled() {
 void updateQuiet() {
   bool sched = quietScheduled();
   if (sched != quietLastSched) { quietLastSched = sched; quietOverride = -1; }  // Zeitplanwechsel hebt manuelle Wahl auf
+  bool was = quietNow;
   quietNow = quietOverride >= 0 ? (quietOverride == 1) : sched;
+  if (was != quietNow) plog("[Ruhemodus] %s%s", quietNow ? "an" : "aus", quietOverride >= 0 ? " (manuell)" : " (Zeitplan)");
 }
 
 void updateBrightness() {
@@ -1148,11 +1264,11 @@ void fetchWeather() {
         wxCode = (int)jnum(c, "weather_code");
         wxWind = jnum(c, "wind_speed_10m");
         wxValid = true;
-        Serial.printf("[Wetter] %.1f C, Code %d\n", t, wxCode);
+        Serial.printf("[Wetter] %.1f C, Code %d\n", t, wxCode);   // nur seriell (alle 15 min)
       }
     }
   } else {
-    Serial.printf("[Wetter] HTTP-Fehler %d\n", code);
+    plog("[Wetter] HTTP-Fehler %d\n", code);
   }
   http.end();
 }
@@ -1620,7 +1736,7 @@ void blDraw(uint32_t now) {
   for (int r = 0; r < 2; r++)
     for (int c = 0; c < 32; c++) {
       bool on = blFloor[r][c];
-      if (clearing && r == 1) on = (el / 100) % 2 == 0;
+      if (clearing && r == 1) on = c >= (int)(el * 32 / 600);   // Reihe wird von links abgeräumt
       if (on) d->drawBox(ckOX + c * 4, ckOY + 56 + r * 4, 3, 3);
     }
   if (ckPhase == 2 && el >= 600 && !(ckFx & 2)) { ckFx |= 2; blMakeFloor((uint32_t)(time(nullptr) / 60)); }
@@ -2022,11 +2138,9 @@ void pgStep() {
 }
 
 void pgDraw(uint32_t now) {
-  uint32_t el = since(ckT0);
   for (int y = 0; y < 64; y += 4) d->drawVLine(ckOX + 63, ckOY + y, 2);   // Netz
   for (int i = 0; i < 4; i++) {
-    bool blink = ckPhase == 2 && ckChg[i] && (el / 100) % 2;
-    if (!blink) ckBits(ckShown[i], PG_DX[i], 3, 3, 3, 0);
+    ckBits(ckShown[i], PG_DX[i], 3, 3, 3, 0);
   }
   d->drawBox(ckOX + 1, ckOY + (int)pgLY, 2, PG_PH);
   d->drawBox(ckOX + 125, ckOY + (int)pgRY, 2, PG_PH);
@@ -2152,7 +2266,7 @@ void buildSlides() {
   if (cfg.slWeather) slides[slideCount++] = S_WEATHER;
   if (cfg.slClock)   slides[slideCount++] = S_CLOCK;
   if (cfg.slEvents)  slides[slideCount++] = S_EVENTS;
-  if (cfg.spOn)      slides[slideCount++] = S_SPRUCH;
+  if (cfg.spOn && cfg.slSpruch) slides[slideCount++] = S_SPRUCH;
   if (cfg.slWifi)    slides[slideCount++] = S_WIFI;
   if (cfg.slIp)      slides[slideCount++] = S_IP;
   if (cfg.slFw || slideCount == 0) slides[slideCount++] = S_FW;
@@ -2160,7 +2274,7 @@ void buildSlides() {
 
 void enterInfo() {
   if (!*infoSource) infoSource = "API/Seriell";
-  Serial.printf("[Info] geöffnet durch %s\n", infoSource);
+  plog("[Info] geöffnet durch %s\n", infoSource);
   infoSource = "";
   infoOpenedAt = millis();
   buildSlides();
@@ -2640,7 +2754,7 @@ void startRing(uint8_t kind, int8_t idx, bool test) {
   prepareRingText();
   if (ringSound) playMelody(snd, kind == 1 ? -1 : 3);
   touchActivity();
-  Serial.printf("[%s] %s%s\n", kind == 1 ? "Wecker" : "Termin", ringLabel.c_str(), test ? " (Test)" : "");
+  plog("[%s] %s%s\n", kind == 1 ? "Wecker" : "Termin", ringLabel.c_str(), test ? " (Test)" : "");
 }
 
 void ringSilence() {
@@ -2669,6 +2783,7 @@ void stopRing(bool snooze, bool silent) {
     const AlarmEntry& a = alarms[idx];
     if (snooze && a.snooze && !test) {
       snoozeIdx = idx; snoozeCount++;
+      plog("[Wecker] schlummert %u min", a.snooze);
       snoozeAt = time(nullptr) + a.snooze * 60;
       struct tm lt; localtime_r(&snoozeAt, &lt);
       char b[24]; snprintf(b, sizeof(b), "bis %02d:%02d", lt.tm_hour, lt.tm_min);
@@ -2678,6 +2793,7 @@ void stopRing(bool snooze, bool silent) {
       planDirty = true;
     } else {
       snoozeAt = 0; snoozeIdx = -1; snoozeCount = 0;
+      plog("[Wecker] aus%s", test ? " (Test)" : "");
       if (!test && a.days == 0) { alarms[idx].en = 0; savePlans(); }   // einmaliger Wecker -> aus
       leaveRingScreen();
       struct tm lt; time_t t = time(nullptr); localtime_r(&t, &lt);
@@ -2732,7 +2848,7 @@ void ringLoop(uint32_t now) {
   uint32_t el = since(ringStart);
   if (ringKind == 1) {
     if (ringVibe && (!ringLastVibe || since(ringLastVibe) >= 2000)) { ringLastVibe = now; vibeRaw(500); }
-    if (el > (ringTest ? 30000UL : cfg.alarmMax * 60000UL)) { Serial.println("[Wecker] automatisch aus"); stopRing(false); }
+    if (el > (ringTest ? 30000UL : cfg.alarmMax * 60000UL)) { plog("[Wecker] automatisch aus"); stopRing(false); }
   } else {
     if (ringVibe && el < 2000 && (!ringLastVibe || since(ringLastVibe) >= 700)) { ringLastVibe = now; vibeRaw(250); }
     if (el > (ringTest ? 30000UL : 180000UL)) stopRing(false);
@@ -3034,7 +3150,7 @@ void spShow() {
   int8_t ret = (mode == M_INFO || (mode == M_CLOCK && !quietScreen)) ? (int8_t)mode : -1;
   startMarquee("Spruch des Tages: " + s, false);
   mqReturn = ret;
-  Serial.printf("[Spruch] %s\n", s.c_str());
+  plog("[Spruch] %s\n", s.c_str());
 }
 
 // Lauftext zu Ende (natural = durchgelaufen, sonst per Tippen beendet)
@@ -3120,6 +3236,7 @@ void gestureDouble() {
 }
 
 void gestureTriple() {      // Ruhemodus umschalten
+  plog("[Touch] 3x getippt");
   touchActivity();
   if (mode == M_PORTAL) return;
   if (ringing()) { stopRing(false); return; }
@@ -3131,6 +3248,7 @@ void gestureTriple() {      // Ruhemodus umschalten
 }
 
 void gestureLong() {
+  plog("[Touch] lang gedrückt");
   touchActivity();
   switch (mode) {
     case M_ALARM: case M_EVENT: stopRing(false); break;
@@ -3163,7 +3281,7 @@ void onShake() {
   emoReturn = ret;
   playNotes(SND_ANGRY, 3);
   vibrate(shakeCombo >= 2 ? 450 : 250);
-  Serial.printf("[Schütteln] %s\n", shakeCombo >= 2 ? "Feuer" : "wütend");
+  plog("[Schütteln] %s\n", shakeCombo >= 2 ? "Feuer" : "wütend");
 }
 
 // Langsames Hin- und Herneigen -> "Uh"-Gesicht (lange weiter schaukeln -> schwindelig)
@@ -3183,7 +3301,7 @@ void onRock() {
   setEmotion(E_UH, 3000);
   emoReturn = ret;
   playNotes(SND_UH, 3);
-  Serial.println("[Schaukeln] uh");
+  plog("[Schaukeln] uh");
 }
 
 // Kontaktwechsel werden per Interrupt erfasst – so geht auch während das Display
@@ -3289,6 +3407,16 @@ uint8_t tiltEdgesLastSecond() {
 //  - Berührungen kürzer als TAP_MIN_MS sind Störimpulse (zählen nicht als Tippen)
 //  - Berührungen, die beginnen, während der eigene Motor oder Summer läuft, werden ignoriert
 //    (außer beim Klingeln – da muss Tippen immer gehen)
+// Störimpulse ins Protokoll – höchstens ein Eintrag alle 10 s, damit nichts anderes verdrängt wird
+void glitchLog(const char* why) {
+  static uint32_t last = 0, pending = 0;
+  pending++;
+  if (last && since(last) < 10000) return;
+  if (pending == 1) plog("[Touch] Störimpuls ignoriert (%s)", why);
+  else plog("[Touch] %lu Störimpulse ignoriert (zuletzt %s)", (unsigned long)pending, why);
+  last = millis(); pending = 0;
+}
+
 void pollTouch() {
   if (PIN_TOUCH < 0 || mode == M_UPDATE) return;
   uint32_t now = millis();
@@ -3299,12 +3427,12 @@ void pollTouch() {
     if (raw) {
       tPressAt = tRawSince; longFired = false; setupFired = false;
       tIgnore = !ringing() && (int32_t)(tRawSince - touchQuietUntil) < 0;
-      if (tIgnore) { touchGlitches++; Serial.println("[Touch] ignoriert (Motor/Summer aktiv)"); }
+      if (tIgnore) { touchGlitches++; glitchLog("während Motor/Summer"); }
     } else {
       uint32_t dur = tRawSince - tPressAt;
       if (!tIgnore && !longFired) {
         if (dur >= TAP_MIN_MS) { tapCount++; tReleaseAt = tRawSince; }
-        else { touchGlitches++; Serial.printf("[Touch] Störimpuls %u ms ignoriert\n", (unsigned)dur); }
+        else { touchGlitches++; char w[24]; snprintf(w, sizeof(w), "%u ms kurz", (unsigned)dur); glitchLog(w); }
       }
       tIgnore = false;
     }
@@ -3322,7 +3450,7 @@ void pollTouch() {
     uint8_t n = tapCount;
     tapCount = 0;
     if (n >= 3) gestureTriple();
-    else if (n == 2) { infoSource = "Doppeltipp"; gestureDouble(); }
+    else if (n == 2) { infoSource = "Doppeltipp"; plog("[Touch] 2x getippt"); gestureDouble(); }
     else gestureTap();
   }
 }
@@ -3330,7 +3458,6 @@ void pollTouch() {
 // =====================================================================
 //  WLAN, Portal, mDNS
 // =====================================================================
-void sendJson(const String& s, int code = 200);
 
 // =====================================================================
 //  Firmware-Update per WLAN (Web-Upload + Arduino-IDE-OTA)
@@ -3401,6 +3528,11 @@ bool webAuthed() {
 }
 bool authOk() {                                // false = Anmeldung angefordert (401 gesendet)
   if (webAuthed()) return true;
+  static uint32_t lastFail = 0;
+  if (server.hasHeader("Authorization") && since(lastFail) > 10000) {   // nur echte Fehlversuche, max. alle 10 s
+    lastFail = millis();
+    plog("[Zugang] falsches Passwort von %s", server.client().remoteIP().toString().c_str());
+  }
   server.requestAuthentication(BASIC_AUTH, DEVICE_NAME, "{\"ok\":false,\"err\":\"Anmeldung erforderlich\"}");
   return false;
 }
@@ -3425,7 +3557,7 @@ void handleUpdateUpload() {
     if (!webAuthed()) { updErr = "Nicht angemeldet"; return; }
     if (!updPwOk()) { updErr = "Falsches Passwort"; return; }
     if (!otaPossible()) { updErr = "Kein Update-Bereich: einmal per USB mit 'Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)' flashen"; return; }
-    Serial.printf("[Update] Start: %s (%lu Bytes)\n", up.filename.c_str(), (unsigned long)updSize);
+    plog("[Update] Start: %s (%lu Bytes)\n", up.filename.c_str(), (unsigned long)updSize);
     if (!Update.begin(updSize ? updSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
       updErr = Update.errorString();
       if (Update.getError() == UPDATE_ERROR_NO_PARTITION) updErr = "Kein Update-Bereich (Partitionsschema)";
@@ -3448,7 +3580,7 @@ void handleUpdateUpload() {
     if (pct != updPct) { updPct = pct; updateScreenNow(); }
   } else if (up.status == UPLOAD_FILE_END) {
     if (!updErr.length()) {
-      if (Update.end(true)) { updOk = true; updPct = 100; Serial.printf("[Update] OK, %lu Bytes\n", (unsigned long)updDone); }
+      if (Update.end(true)) { updOk = true; updPct = 100; plog("[Update] OK, %lu Bytes\n", (unsigned long)updDone); }
       else updErr = Update.errorString();
     }
     updateScreenNow();
@@ -3483,7 +3615,7 @@ void startArduinoOta() {
   ArduinoOTA.onError([](ota_error_t e) { updErr = "OTA-Fehler " + String((int)e); updateScreenNow(); restartAt = millis() + 4000; });
   ArduinoOTA.begin();
   otaStarted = true;
-  Serial.printf("[OTA] bereit: %s.local:3232\n", cfg.host.c_str());
+  plog("[OTA] bereit: %s.local:3232\n", cfg.host.c_str());
 }
 
 void startMdns() {
@@ -3492,14 +3624,14 @@ void startMdns() {
     MDNS.addService("http", "tcp", 80);
     if (otaPossible()) MDNS.enableArduino(3232, otaPw().length() > 0);   // Netzwerk-Port in der Arduino IDE
     mdnsStarted = true;
-    Serial.printf("[mDNS] http://%s.local\n", cfg.host.c_str());
+    plog("[mDNS] http://%s.local\n", cfg.host.c_str());
   }
   startArduinoOta();
 }
 
 void startPortal() {
   if (portalActive) return;
-  Serial.println("[WLAN] Starte Setup-Portal");
+  plog("[WLAN] Starte Setup-Portal");
   WiFi.mode(WIFI_AP_STA);
   if (strlen(AP_PASS) >= 8) WiFi.softAP(AP_SSID, AP_PASS); else WiFi.softAP(AP_SSID);
 #if WIFI_TXPOWER_FIX
@@ -3608,21 +3740,21 @@ void wifiWatchdog() {
   uint32_t now = millis();
   if (wifiForce) {                        // verbunden, aber tot -> neu aufbauen
     wifiForce = false;
-    Serial.println("[WLAN] verbunden, aber kein Netz (DNS) - baue neu auf");
+    plog("[WLAN] verbunden, aber kein Netz (DNS) - baue neu auf");
     WiFi.disconnect(false);
     wifiLostSince = now - 10001;
     wifiLastTry = 0;
   }
   if (wifiReallyOk() && wifiLostSince == 0) { wifiTries = 0; return; }
   if (wifiReallyOk()) {                   // gerade wieder verbunden
-    Serial.printf("[WLAN] wieder verbunden nach %lu s\n", (unsigned long)((now - wifiLostSince) / 1000));
+    plog("[WLAN] wieder verbunden nach %lu s\n", (unsigned long)((now - wifiLostSince) / 1000));
     wifiLostSince = 0; wifiTries = 0;
     return;
   }
-  if (!wifiLostSince) { wifiLostSince = now; Serial.printf("[WLAN] Verbindung verloren (Grund %d)\n", wifiLastReason); return; }
+  if (!wifiLostSince) { wifiLostSince = now; plog("[WLAN] Verbindung verloren (Grund %d)\n", wifiLastReason); return; }
   uint32_t lost = now - wifiLostSince;
   if (lost > WIFI_RESTART_AFTER_MS) {
-    Serial.println("[WLAN] seit langem keine Verbindung - Neustart");
+    plog("[WLAN] seit langem keine Verbindung - Neustart");
     delay(100);
     ESP.restart();
   }
@@ -3633,7 +3765,7 @@ void wifiWatchdog() {
   wifiTries++;
   wifiReconnects++;
   if (wifiTries % 4 == 0) {               // Treiber hängt? komplett neu starten
-    Serial.println("[WLAN] Treiber-Reset");
+    plog("[WLAN] Treiber-Reset");
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
     delay(300);
@@ -3641,7 +3773,7 @@ void wifiWatchdog() {
     wifiPrepare();
     wifiHardReset = true;
   } else {
-    Serial.printf("[WLAN] Neuverbindung, Versuch %u\n", wifiTries);
+    plog("[WLAN] Neuverbindung, Versuch %u\n", wifiTries);
     WiFi.disconnect(false);
     delay(50);
   }
@@ -3778,6 +3910,7 @@ void handleGetSettings() {
   j += ",\"sp_to\":\"" + String(hm) + "\"";
   j += ",\"sp_every\":" + String(cfg.spEvery);
   j += ",\"sp_mode\":" + String(cfg.spMode);
+  j += ",\"sl_spruch\":" + String(B(cfg.slSpruch));
   j += ",\"sp_list\":\"" + jsonEsc(cfg.spList) + "\"}";
   sendJson(j);
 }
@@ -3857,12 +3990,14 @@ void handleSaveSettings() {
   if (server.hasArg("alarm_max")) cfg.alarmMax = constrain(server.arg("alarm_max").toInt(), 1, 60);
   argBool("ev_quiet", cfg.evQuiet);
   argBool("sl_events", cfg.slEvents);
+  argBool("sl_spruch", cfg.slSpruch);
   if (server.hasArg("upd_pw")) {                          // leer = kein Passwort
     String pw = server.arg("upd_pw");
     if (pw.length() > 32) pw = pw.substring(0, 32);
     if (pw != cfg.updPw) { cfg.updPw = pw; otaPwChanged(); }
   }
   saveSettings();
+  plog("[Einstellungen] gespeichert (%d Felder)", server.args());
   if (locChange) { wxValid = false; wxForce = true; }
   if (mode == M_INFO) { buildSlides(); slideIdx = 0; }
   if (mdnsChange && wifiOk() && !restart) startMdns();
@@ -4201,11 +4336,12 @@ void setupServer() {
     String pw = server.arg("pw");
     if (pw.length() && (pw.length() < 4 || pw.length() > 32)) { sendJson("{\"ok\":false,\"err\":\"Passwort: 4 bis 32 Zeichen\"}", 400); return; }
     cfg.webPw = pw; saveSettings(); otaPwChanged();
-    Serial.printf("[Zugang] Dashboard-Passwort %s\n", pw.length() ? "gesetzt" : "entfernt");
+    plog("[Zugang] Dashboard-Passwort %s\n", pw.length() ? "gesetzt" : "entfernt");
     sendOk();
   });
   webOn("/api/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
-  webOn("/api/restart", []() { sendOk(); restartAt = millis() + 500; });
+  webOn("/api/restart", []() { plog("[System] Neustart per Dashboard"); sendOk(); restartAt = millis() + 500; });
+  webOn("/api/log", handleLog);
   webOn("/api/reset",   []() {
     sendOk();
     factoryReset();
@@ -4289,7 +4425,7 @@ void handleSerialCmd(String line) {
     else if (arg.length() >= 4 && arg.length() <= 32) cfg.webPw = arg;
     else { Serial.println("ERR passwort <4-32 Zeichen> | passwort aus"); return; }
     saveSettings(); otaPwChanged();
-    Serial.printf("[Zugang] Dashboard-Passwort %s\n", cfg.webPw.length() ? "gesetzt (Benutzer admin)" : "entfernt");
+    plog("[Zugang] Dashboard-Passwort %s\n", cfg.webPw.length() ? "gesetzt (Benutzer admin)" : "entfernt");
     return;
   }
   else if (cmd == "spruch") { if (arg == "show" || arg == "zeigen") spShow(); else Serial.println(spruchHeute()); return; }
@@ -4386,7 +4522,9 @@ void bootAnimation() {
 void setup() {
   Serial.begin(115200);
   delay(50);
-  Serial.println("\n[PCBuddy] v" FW_VERSION);
+  Serial.println();
+  logInit();
+  plog("[Start] PCBuddy v" FW_VERSION " - %s", resetReasonText());
 
   // Pulldown: ist der Sensor lose oder die Leitung offen, gibt es keine Geister-Berührungen
   if (PIN_TOUCH >= 0)  pinMode(PIN_TOUCH, TOUCH_ACTIVE_HIGH ? INPUT_PULLDOWN : INPUT_PULLUP);
@@ -4415,11 +4553,11 @@ void setup() {
   if (!cfg.ssid.length()) {
     startPortal();
   } else if (connectWifi()) {
-    Serial.printf("[WLAN] Verbunden: %s  IP %s\n", cfg.ssid.c_str(), WiFi.localIP().toString().c_str());
+    plog("[WLAN] Verbunden: %s  IP %s\n", cfg.ssid.c_str(), WiFi.localIP().toString().c_str());
     startMdns();
     showMsg("Verbunden!", WiFi.localIP().toString(), cfg.host + ".local", 4000);
   } else {
-    Serial.println("[WLAN] Verbindung fehlgeschlagen - Offline-Modus");
+    plog("[WLAN] Verbindung fehlgeschlagen - Offline-Modus");
     showMsg("Offline-Modus", "WLAN nicht erreichbar", "5 s halten = Setup", 4000);
   }
 
@@ -4482,10 +4620,11 @@ void loop() {
   }
   planLoop();
   spruchLoop();
+  { static bool tLogged = false; if (!tLogged && timeValid()) { tLogged = true; plog("[Zeit] Uhrzeit synchronisiert"); } }
   ringLoop(now);
   if (ckPreview >= 0 && mode != M_CLOCK && mode != M_MSG) ckPreview = -1;   // Vorschau endet mit der Uhr
   if (mode == M_INFO && cfg.infoAuto && since(infoOpenedAt) > cfg.infoAuto * 60000UL) {
-    Serial.println("[Info] automatisch geschlossen");
+    plog("[Info] automatisch geschlossen");
     setEmotion(E_NEUTRAL, 0, false);
   }
   if (mode == M_FACE || mode == M_SLEEP) updateFace(now);

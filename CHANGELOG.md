@@ -2,6 +2,19 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.12.0
+
+- **Behoben: Die Uhr (und andere Anzeigen) blitzten am 1,3"-Display kurz auf.** Die vorsorgliche Neu-Initialisierung des
+  SH1106 (alle 15 s und nach jedem Ton) schaltete das Display kurz aus und setzte kurz volle Helligkeit. Jetzt werden
+  dieselben Register sanft gesetzt – ohne Ausschalten, mit der aktuellen Helligkeit, und das Bild wird sofort neu gesendet.
+- Uhr-Designs: Bei **Tischtennis** blinken die neuen Ziffern nicht mehr, bei **Fallende Blöcke** wird die Bodenreihe ruhig
+  von links abgeräumt statt zu blinken.
+- **Info-Folien:** Im Tab *Anzeige* gibt es jetzt den Schalter für die Folie **Spruch des Tages**.
+- **Neu: Protokoll** (System → Protokoll): die letzten 64 Ereignisse mit Uhrzeit – Start mit Startgrund (Einschalten,
+  Neustart, Absturz, Watchdog, Spannungseinbruch), WLAN, Uhrzeit, Touch-Gesten und Störimpulse, Info-Folien, Ruhemodus,
+  Wecker, Spruch, Updates, Einstellungen, falsche Passwörter. Übersteht Neustarts, herunterladbar als Text, leerbar.
+- API: `/api/log` (JSON, `?txt=1` als Textdatei, `?clear=1` leeren), Einstellung `sl_spruch`.
+
 ## v1.11.0
 
 - Spruch des Tages: neue Einstellung **Auswahl** – *passend zum Datum* (wie bisher), *zufällig – jeden Tag ein anderer*

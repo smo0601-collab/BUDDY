@@ -97,7 +97,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `quiet_on`, `quiet_from`, `quiet_to` | Ruhemodus-Zeitplan (`HH:MM`) |
 | `quiet_bright`, `quiet_disp`, `quiet_mute`, `quiet_novibe` | Ruhemodus: Helligkeit, Anzeige (0 Gesicht, 1 Schlaf, 2 Uhr, 3 aus), Ton aus, Vibration aus |
 | `city`, `lat`, `lon`, `tz` | Ort fürs Wetter, Zeitzone (POSIX-String) |
-| `sl_weather`, `sl_clock`, `sl_events`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
+| `sl_weather`, `sl_clock`, `sl_events`, `sl_spruch`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
 | `info_auto` | Info-Folien nach so vielen Minuten automatisch schließen (0 = nie) |
 | `sp_on`, `sp_from`, `sp_to`, `sp_every` | Spruch des Tages: an/aus, Zeitfenster (`HH:MM`), Wiederholung in Minuten (0 = einmal am Tag) |
 | `sp_mode` | Auswahl: `0` passend zum Datum, `1` zufällig je Tag, `2` zufällig bei jeder Anzeige |
@@ -116,6 +116,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | Endpunkt | Wirkung |
 |---|---|
 | `/api/update` (POST, multipart, `?size=…&pw=…`) | Firmware-Update hochladen (`.bin`) |
+| `/api/log` | Protokoll: die letzten 64 Ereignisse (neueste zuerst) als JSON; `?txt=1` als Textdatei, `?clear=1` leeren |
 | `/api/restart` | Neustart |
 | `/api/portal` | WLAN-Setup-Portal öffnen |
 | `/api/reset` | **Werkseinstellungen** (löscht WLAN und alle Einstellungen) |

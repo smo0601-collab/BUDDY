@@ -125,6 +125,10 @@ scan();
 .sptoday small{display:block;color:var(--mut);font-size:11.5px;margin-bottom:4px}.sptoday b{font-size:15px;font-weight:600;line-height:1.4}
 #spOwn{margin-top:14px}#spOwn summary{cursor:pointer;color:var(--acc);font-size:13.5px;padding:4px 0}
 #spList{width:100%;box-sizing:border-box;margin-top:8px;font:inherit;font-size:13.5px;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:10px 11px;resize:vertical;outline:none}#spList:focus{border-color:var(--acc)}
+a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:var(--bg);font:12.5px/1.55 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;padding:6px 0}
+.logbox .lr{display:flex;gap:12px;padding:2px 12px;white-space:nowrap}.logbox .lr:hover{background:rgba(127,127,127,.08)}
+.logbox .lt{color:var(--mut);flex:none;min-width:112px}.logbox .lm{overflow:hidden;text-overflow:ellipsis}.logbox .lm b{color:var(--acc);font-weight:600}
+.logbox .lr.st{border-top:1px dashed var(--line);margin-top:4px;padding-top:6px}.logbox .lr.st .lm b{color:#e6b35a}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
 .pl .tm{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:66px;line-height:1.1}.pl .tm small{display:block;font-size:11.5px;font-weight:500;color:var(--mut)}
 .pl .tx{flex:1;min-width:0;cursor:pointer}.pl .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
@@ -281,6 +285,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <label class="tg"><span>Wetter</span><input type="checkbox" name="sl_weather"></label>
 <label class="tg"><span>Uhr</span><input type="checkbox" name="sl_clock"></label>
 <label class="tg"><span>Wecker &amp; Termine</span><input type="checkbox" name="sl_events"></label>
+<label class="tg"><span>Spruch des Tages<small>nur wenn der Spruch des Tages eingeschaltet ist (Tab Text)</small></span><input type="checkbox" name="sl_spruch"></label>
 <label class="tg"><span>WLAN</span><input type="checkbox" name="sl_wifi"></label>
 <label class="tg"><span>IP-Adresse</span><input type="checkbox" name="sl_ip"></label>
 <label class="tg"><span>Firmware</span><input type="checkbox" name="sl_fw"></label>
@@ -343,6 +348,11 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <!-- ============ SYSTEM ============ -->
 <section class="panel" data-p="sys">
 <div class="card"><h2>Gerät</h2><div class="kv"><b>Firmware</b><span id="y_fw">–</span><b>Display</b><span id="y_oled">–</span><b>Freier Speicher</b><span id="y_heap">–</span><b>WLAN-Neuverbindungen</b><span id="y_wr">–</span><b>Laufzeit</b><span id="y_up">–</span></div></div>
+<div class="card wide"><h2>Protokoll</h2>
+<p class="hint" style="margin-top:0">Die letzten 64 Ereignisse – Start und Startgrund, WLAN, Touch-Gesten und Störimpulse, Ruhemodus, Wecker, Spruch, Updates, Anmeldefehler. Bleibt bei Neustarts erhalten, nicht aber ohne Strom.</p>
+<div id="logBox" class="logbox"><div class="empty">Wird geladen …</div></div>
+<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="logLoad()">Aktualisieren</button><a class="btn" href="/api/log?txt=1" download="pcbuddy-protokoll.txt">Herunterladen</a><button class="btn bad" type="button" onclick="logClear()">Leeren</button>
+<label class="tg sw" style="margin-left:auto;gap:8px;display:flex;align-items:center"><span style="font-size:13px;color:var(--mut)">automatisch</span><input type="checkbox" id="logAuto" checked></label></div></div>
 <div class="card"><h2>Zugang</h2>
 <div class="kv"><b>Benutzer</b><span>admin</span><b>Passwort</b><span id="z_state">–</span></div>
 <label>Neues Passwort</label><input type="password" id="z_pw" maxlength="32" autocomplete="new-password" placeholder="4 bis 32 Zeichen">
@@ -493,10 +503,17 @@ async function spSave(list,toggle){const p={sp_on:$('#spOn').checked?1:0,sp_from
   if(list)spListSaved=$('#spList').value;toast(list?'Eigene Sprüche gespeichert':toggle?($('#spOn').checked?'Spruch des Tages an':'Spruch des Tages aus'):'Gespeichert');spToday()}catch(e){toast('Keine Verbindung',1)}}
 async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{method:'POST'})).json();toast(j.text?'Läuft auf dem Display':'Uhrzeit noch nicht bekannt',!j.text);if(j.text){$('#spText').textContent=j.text}}catch(e){toast('Keine Verbindung',1)}}
 
+// ---- Protokoll ----
+async function logLoad(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();const box=$('#logBox');
+ if(!j.entries||!j.entries.length){box.innerHTML='<div class="empty" style="padding:6px 12px">Noch keine Einträge.</div>';return}
+ box.innerHTML=j.entries.map(e=>{const m=esc(e.m).replace(/^\[([^\]]+)\]/,'<b>$1</b>');return '<div class="lr'+(/^\[Start\]/.test(e.m)?' st':'')+'" title="'+esc(e.m)+'"><span class="lt">'+esc(e.t)+'</span><span class="lm">'+m+'</span></div>'}).join('')}catch(e){}}
+async function logClear(){if(!confirm('Protokoll leeren?'))return;await fetch('/api/log?clear=1',{method:'POST'});toast('Protokoll geleert');logLoad()}
+setInterval(()=>{if(curTab()==='sys'&&$('#logAuto').checked&&!document.hidden)logLoad()},5000);
+
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
- $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad()}
+ $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys')logLoad()}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 function curTab(){return(location.hash||'#start').slice(1)}
 function setDirty(v){dirty=v;$('#savebar').classList.toggle('show',v&&FORM_TABS.includes(curTab()))}
