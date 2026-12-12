@@ -206,15 +206,17 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="flex" style="margin-top:14px"><button class="btn pri" onclick="sendText('text')">Anzeigen</button><button class="btn" onclick="sendText('notify')">Als Benachrichtigung (Ton + Vibration)</button><button class="btn" onclick="act('/api/wake')">Text beenden</button></div>
 <p class="hint">Lange stehende Texte werden automatisch umgebrochen und kleiner geschrieben; passt es gar nicht, läuft er als Lauftext. Die Geschwindigkeit wird gespeichert und wirkt sofort.</p></div>
 <div class="card wide" id="spCard"><h2>Spruch des Tages</h2>
-<label class="tg"><span>Spruch des Tages als Lauftext<small>Jeden Tag ein anderer Spruch – für jeden Tag im Jahr ist einer eingebaut</small></span><input type="checkbox" id="spOn" onchange="spSave()"></label>
+<label class="tg"><span>Spruch des Tages als Lauftext<small>Jeden Tag ein anderer Spruch – für jeden Tag im Jahr ist einer eingebaut</small></span><input type="checkbox" id="spOn" onchange="spSave(0,1)"></label>
 <div class="row"><div><label>Zeigen von</label><input type="time" id="spFrom" onchange="spSave()"></div><div><label>bis</label><input type="time" id="spTo" onchange="spSave()"></div></div>
-<label>Wie oft</label><select id="spEvery" onchange="spSave()"><option value="0">nur einmal am Tag</option><option value="15">alle 15 Minuten</option><option value="30">alle 30 Minuten</option><option value="60">jede Stunde</option><option value="120">alle 2 Stunden</option></select>
+<div class="row"><div><label>Wie oft</label><select id="spEvery" onchange="spSave()"><option value="0">nur einmal am Tag</option><option value="15">alle 15 Minuten</option><option value="30">alle 30 Minuten</option><option value="60">jede Stunde</option><option value="120">alle 2 Stunden</option></select></div>
+<div><label>Auswahl</label><select id="spMode" onchange="spSave()"><option value="0">passend zum Datum</option><option value="1">zufällig – jeden Tag ein anderer</option><option value="2">zufällig – bei jeder Anzeige neu</option></select></div></div>
 <div class="sptoday"><small id="spSrc">Heute</small><b id="spText">–</b></div>
 <button class="btn" type="button" onclick="spShowNow()">▶ Jetzt zeigen</button>
 <details id="spOwn"><summary>Eigene Sprüche (optional)</summary>
 <textarea id="spList" rows="7" maxlength="3000" placeholder="Ein Spruch pro Zeile, z. B.&#10;Heute wird ein guter Tag!&#10;24.12. Frohe Weihnachten, Familie!&#10;14.03. Alles Gute zum Geburtstag, Oma!"></textarea>
 <p class="hint">Ein Spruch pro Zeile, jeden Tag kommt der nächste. Zeilen mit Datum vorne (<b>24.12.</b> oder <b>14.03.2027</b>) gelten nur an diesem Tag – auch zusätzlich zu den eingebauten Sprüchen. Leer lassen = eingebaute Sprüche. Zeilen mit # werden ignoriert.</p>
 <button class="btn pri" type="button" onclick="spSave(1)">Eigene Sprüche speichern</button></details>
+<p class="hint"><b>Zufällig</b>: Feiertage und Bauernregeln (z.&nbsp;B. Weihnachten, Siebenschläfer) und deine Datumszeilen bleiben an ihrem Tag, alle anderen Sprüche kommen gemischt. „Jeden Tag ein anderer“ wiederholt sich erst, wenn alle einmal dran waren.</p>
 <p class="hint">Läuft nur im Zeitfenster, nicht im Ruhemodus und nicht, während ein Wecker klingelt. Tippen beendet ihn. Die Geschwindigkeit ist die vom Lauftext oben. Solange er eingeschaltet ist, gibt es auch eine Info-Folie „Spruch des Tages“ (Doppeltipp).</p></div>
 </section>
 
@@ -481,15 +483,15 @@ function ckDemo(){fetch('/api/clock/demo?style='+$('#ckSel').value,{method:'POST
 
 // ---- Spruch des Tages ----
 let spListSaved='';
-function spFill(s){$('#spOn').checked=!!s.sp_on;$('#spFrom').value=s.sp_from||'07:00';$('#spTo').value=s.sp_to||'20:00';$('#spEvery').value=s.sp_every??60;
+function spFill(s){$('#spOn').checked=!!s.sp_on;$('#spFrom').value=s.sp_from||'07:00';$('#spTo').value=s.sp_to||'20:00';$('#spEvery').value=s.sp_every??60;$('#spMode').value=s.sp_mode??0;
  if(document.activeElement!==$('#spList')){$('#spList').value=s.sp_list||'';spListSaved=s.sp_list||''}if(s.sp_list)$('#spOwn').open=true;spToday()}
 async function spToday(){try{const j=await (await fetch('/api/spruch',{cache:'no-store'})).json();$('#spText').textContent=j.text||'(Uhrzeit noch nicht bekannt)';
- $('#spSrc').textContent='Heute'+(j.source==='eingebaut'?'':' · aus deiner Liste')}catch(e){}}
-async function spSave(list){const p={sp_on:$('#spOn').checked?1:0,sp_from:$('#spFrom').value||'07:00',sp_to:$('#spTo').value||'20:00',sp_every:$('#spEvery').value};
+ $('#spSrc').textContent=($('#spMode').value==='2'?'Zuletzt gezeigt':'Heute')+(j.source==='eingebaut'?'':' · aus deiner Liste')}catch(e){}}
+async function spSave(list,toggle){const p={sp_on:$('#spOn').checked?1:0,sp_from:$('#spFrom').value||'07:00',sp_to:$('#spTo').value||'20:00',sp_every:$('#spEvery').value,sp_mode:$('#spMode').value};
  if(list)p.sp_list=$('#spList').value;
  try{const j=await (await fetch('/api/settings',{method:'POST',body:new URLSearchParams(p)})).json();if(!j.ok){toast('Fehler',1);return}
-  if(list)spListSaved=$('#spList').value;toast(list?'Eigene Sprüche gespeichert':($('#spOn').checked?'Spruch des Tages an':'Spruch des Tages aus'));spToday()}catch(e){toast('Keine Verbindung',1)}}
-async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{method:'POST'})).json();toast(j.text?'Läuft auf dem Display':'Uhrzeit noch nicht bekannt',!j.text)}catch(e){toast('Keine Verbindung',1)}}
+  if(list)spListSaved=$('#spList').value;toast(list?'Eigene Sprüche gespeichert':toggle?($('#spOn').checked?'Spruch des Tages an':'Spruch des Tages aus'):'Gespeichert');spToday()}catch(e){toast('Keine Verbindung',1)}}
+async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{method:'POST'})).json();toast(j.text?'Läuft auf dem Display':'Uhrzeit noch nicht bekannt',!j.text);if(j.text){$('#spText').textContent=j.text}}catch(e){toast('Keine Verbindung',1)}}
 
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';

@@ -100,6 +100,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `sl_weather`, `sl_clock`, `sl_events`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
 | `info_auto` | Info-Folien nach so vielen Minuten automatisch schließen (0 = nie) |
 | `sp_on`, `sp_from`, `sp_to`, `sp_every` | Spruch des Tages: an/aus, Zeitfenster (`HH:MM`), Wiederholung in Minuten (0 = einmal am Tag) |
+| `sp_mode` | Auswahl: `0` passend zum Datum, `1` zufällig je Tag, `2` zufällig bei jeder Anzeige |
 | `sp_list` | eigene Sprüche, einer pro Zeile; `TT.MM.` oder `TT.MM.JJJJ` vorne = nur an diesem Tag (max. 3000 Zeichen) |
 | `alarm_max`, `ev_quiet` | Wecker klingelt höchstens so viele Minuten (1–60) · Termine im Ruhemodus mit Ton |
 | `sound`, `vibe`, `pac_sound` | Ton, Vibration, Uhr-Geräusche zur vollen Stunde |

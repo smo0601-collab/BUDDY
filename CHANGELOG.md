@@ -2,6 +2,15 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.11.0
+
+- Spruch des Tages: neue Einstellung **Auswahl** – *passend zum Datum* (wie bisher), *zufällig – jeden Tag ein anderer*
+  oder *zufällig – bei jeder Anzeige neu*.
+- Zufällig je Tag: bleibt den ganzen Tag gleich und wiederholt sich erst, wenn alle Sprüche einmal dran waren.
+- Bei jeder Anzeige neu: nie zweimal hintereinander derselbe; Vorschau und Info-Folie zeigen den zuletzt gezeigten.
+- Feiertagsgrüße und Bauernregeln (52 Tage) sowie eigene Datumszeilen bleiben auch im Zufallsmodus an ihrem Tag.
+- Gilt für die eingebauten Sprüche und die eigene Liste. API: Einstellung `sp_mode` (0/1/2).
+
 ## v1.10.0
 
 - **Spruch des Tages**: jeden Tag ein anderer Spruch als Lauftext, nur im eingestellten Zeitfenster.

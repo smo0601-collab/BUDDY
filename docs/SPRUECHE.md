@@ -1,6 +1,6 @@
 # Spruch des Tages – alle 366 Sprüche
 
-Für jeden Kalendertag ist ein Spruch eingebaut (der 29. Februar hat seinen eigenen).
+Für jeden Kalendertag ist ein Spruch eingebaut (der 29. Februar hat seinen eigenen). Mit *Auswahl: zufällig* werden die Sprüche gemischt; die mit ★ markierten Tage (Feiertage, Bauernregeln) behalten ihren Spruch.
 An den alten Lostagen stehen die passenden Bauernregeln, an Feiertagen ein Gruß, dazwischen gemeinfreie Sprichwörter und eigene Sprüche.
 
 Eigene Sprüche trägst du im Dashboard unter **Text → Spruch des Tages → Eigene Sprüche** ein. Die eingebaute Liste
@@ -11,12 +11,12 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 
 | Tag | Spruch |
 |---|---|
-| 01.01. | Frohes neues Jahr! Auf 365 gute Tage. |
-| 02.01. | Neues Jahr, neues Glück. |
+| 01.01. ★ | Frohes neues Jahr! Auf 365 gute Tage. |
+| 02.01. ★ | Neues Jahr, neues Glück. |
 | 03.01. | Morgenstund hat Gold im Mund. |
 | 04.01. | Übung macht den Meister. |
 | 05.01. | Gut Ding will Weile haben. |
-| 06.01. | Dreikönigsabend hell und klar, verspricht ein gutes Weinjahr. |
+| 06.01. ★ | Dreikönigsabend hell und klar, verspricht ein gutes Weinjahr. |
 | 07.01. | Aller Anfang ist schwer. |
 | 08.01. | Ende gut, alles gut. |
 | 09.01. | Ohne Fleiß kein Preis. |
@@ -30,12 +30,12 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 17.01. | Steter Tropfen höhlt den Stein. |
 | 18.01. | Wo ein Wille ist, ist auch ein Weg. |
 | 19.01. | In der Ruhe liegt die Kraft. |
-| 20.01. | An Fabian und Sebastian fängt der rechte Winter an. |
+| 20.01. ★ | An Fabian und Sebastian fängt der rechte Winter an. |
 | 21.01. | Eile mit Weile. |
 | 22.01. | Kleinvieh macht auch Mist. |
 | 23.01. | Viele Köche verderben den Brei. |
 | 24.01. | Reden ist Silber, Schweigen ist Gold. |
-| 25.01. | Pauli Bekehr - halb Winter hin, halb Winter her. |
+| 25.01. ★ | Pauli Bekehr - halb Winter hin, halb Winter her. |
 | 26.01. | Wer A sagt, muss auch B sagen. |
 | 27.01. | Hunde, die bellen, beißen nicht. |
 | 28.01. | Der frühe Vogel fängt den Wurm. |
@@ -48,7 +48,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | Tag | Spruch |
 |---|---|
 | 01.02. | Lügen haben kurze Beine. |
-| 02.02. | Ist's zu Lichtmess mild und rein, wird's ein langer Winter sein. |
+| 02.02. ★ | Ist's zu Lichtmess mild und rein, wird's ein langer Winter sein. |
 | 03.02. | Hochmut kommt vor dem Fall. |
 | 04.02. | Ordnung ist das halbe Leben. |
 | 05.02. | Probieren geht über Studieren. |
@@ -60,7 +60,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 11.02. | Der Apfel fällt nicht weit vom Stamm. |
 | 12.02. | Gleich und gleich gesellt sich gern. |
 | 13.02. | Gegensätze ziehen sich an. |
-| 14.02. | Valentinstag! Sag heute jemandem, dass du ihn magst. |
+| 14.02. ★ | Valentinstag! Sag heute jemandem, dass du ihn magst. |
 | 15.02. | Liebe geht durch den Magen. |
 | 16.02. | Ehrlich währt am längsten. |
 | 17.02. | Vorfreude ist die schönste Freude. |
@@ -68,14 +68,14 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 19.02. | Wie man in den Wald hineinruft, so schallt es heraus. |
 | 20.02. | Ein Spatz in der Hand ist besser als eine Taube auf dem Dach. |
 | 21.02. | Klein, aber oho! |
-| 22.02. | Die Nacht zu Petri Stuhl zeigt an, was wir noch vierzig Tage für Wetter han. |
+| 22.02. ★ | Die Nacht zu Petri Stuhl zeigt an, was wir noch vierzig Tage für Wetter han. |
 | 23.02. | Zeit ist Geld. |
-| 24.02. | Matthias bricht's Eis, hat er keins, so macht er eins. |
+| 24.02. ★ | Matthias bricht's Eis, hat er keins, so macht er eins. |
 | 25.02. | Wer suchet, der findet. |
 | 26.02. | Kleider machen Leute. |
 | 27.02. | Stille Wasser sind tief. |
 | 28.02. | Die Hoffnung stirbt zuletzt. |
-| 29.02. | Schalttag! Ein Tag geschenkt - mach was Besonderes draus. |
+| 29.02. ★ | Schalttag! Ein Tag geschenkt - mach was Besonderes draus. |
 
 ## März
 
@@ -88,7 +88,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 05.03. | Ausnahmen bestätigen die Regel. |
 | 06.03. | Not macht erfinderisch. |
 | 07.03. | Morgen ist auch noch ein Tag. |
-| 08.03. | Weltfrauentag - Danke an alle starken Frauen! |
+| 08.03. ★ | Weltfrauentag - Danke an alle starken Frauen! |
 | 09.03. | Es ist noch kein Meister vom Himmel gefallen. |
 | 10.03. | Gesagt, getan. |
 | 11.03. | Viele Wege führen nach Rom. |
@@ -99,13 +99,13 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 16.03. | Kleine Geschenke erhalten die Freundschaft. |
 | 17.03. | Auf Regen folgt Sonnenschein. |
 | 18.03. | Nach dem Essen sollst du ruhn oder tausend Schritte tun. |
-| 19.03. | Ist's am Josefstag schön, kann's nur gut weitergehen. |
-| 20.03. | Frühlingsanfang! Die Tage werden länger als die Nächte. |
+| 19.03. ★ | Ist's am Josefstag schön, kann's nur gut weitergehen. |
+| 20.03. ★ | Frühlingsanfang! Die Tage werden länger als die Nächte. |
 | 21.03. | Ein Apfel am Tag hält den Doktor fern. |
 | 22.03. | Früh übt sich, wer ein Meister werden will. |
 | 23.03. | Unverhofft kommt oft. |
 | 24.03. | Ein gutes Gewissen ist ein sanftes Ruhekissen. |
-| 25.03. | Mariä Verkündigung kommen die Schwalben wiederum. |
+| 25.03. ★ | Mariä Verkündigung kommen die Schwalben wiederum. |
 | 26.03. | Wer den Pfennig nicht ehrt, ist des Talers nicht wert. |
 | 27.03. | Schuster, bleib bei deinen Leisten. |
 | 28.03. | Wo gehobelt wird, da fallen Späne. |
@@ -117,7 +117,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 
 | Tag | Spruch |
 |---|---|
-| 01.04. | April, April! Heute lieber nicht alles glauben. |
+| 01.04. ★ | April, April! Heute lieber nicht alles glauben. |
 | 02.04. | Erst die Arbeit, dann das Vergnügen. |
 | 03.04. | Das Auge isst mit. |
 | 04.04. | Der Ton macht die Musik. |
@@ -139,20 +139,20 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 20.04. | Wer zuerst kommt, mahlt zuerst. |
 | 21.04. | Langsam, aber sicher. |
 | 22.04. | Einmal ist keinmal. |
-| 23.04. | Georg und Markus drohen oft noch Arges - der April macht, was er will. |
+| 23.04. ★ | Georg und Markus drohen oft noch Arges - der April macht, was er will. |
 | 24.04. | Aller guten Dinge sind drei. |
 | 25.04. | Mit Speck fängt man Mäuse. |
 | 26.04. | Abwarten und Tee trinken. |
 | 27.04. | Der Teufel steckt im Detail. |
 | 28.04. | Man soll die Feste feiern, wie sie fallen. |
 | 29.04. | Bange machen gilt nicht. |
-| 30.04. | Regen in der Walpurgisnacht hat stets ein gutes Jahr gebracht. |
+| 30.04. ★ | Regen in der Walpurgisnacht hat stets ein gutes Jahr gebracht. |
 
 ## Mai
 
 | Tag | Spruch |
 |---|---|
-| 01.05. | Der Mai ist gekommen, die Bäume schlagen aus! |
+| 01.05. ★ | Der Mai ist gekommen, die Bäume schlagen aus! |
 | 02.05. | Es ist nicht alles Gold, was glänzt. |
 | 03.05. | Morgen, morgen, nur nicht heute, sagen alle faulen Leute. |
 | 04.05. | Gut gekaut ist halb verdaut. |
@@ -162,11 +162,11 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 08.05. | Hinterher ist man immer schlauer. |
 | 09.05. | Totgesagte leben länger. |
 | 10.05. | Rede wenig, aber wahr. |
-| 11.05. | Die Eisheiligen kommen: Mamertus macht den Anfang. |
-| 12.05. | Pankraz, Servaz, Bonifaz machen erst dem Sommer Platz. |
-| 13.05. | Servaz bringt oft noch Frost - Pflanzen lieber noch drinnen lassen. |
-| 14.05. | Vor Bonifaz kein Sommer, nach der Sophie kein Frost. |
-| 15.05. | Die kalte Sophie macht alles hie. Ab morgen darf gepflanzt werden! |
+| 11.05. ★ | Die Eisheiligen kommen: Mamertus macht den Anfang. |
+| 12.05. ★ | Pankraz, Servaz, Bonifaz machen erst dem Sommer Platz. |
+| 13.05. ★ | Servaz bringt oft noch Frost - Pflanzen lieber noch drinnen lassen. |
+| 14.05. ★ | Vor Bonifaz kein Sommer, nach der Sophie kein Frost. |
+| 15.05. ★ | Die kalte Sophie macht alles hie. Ab morgen darf gepflanzt werden! |
 | 16.05. | Erst denken, dann handeln. |
 | 17.05. | Vorsicht ist die Mutter der Porzellankiste. |
 | 18.05. | Viele Hände, schnelles Ende. |
@@ -195,7 +195,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 05.06. | Getretener Quark wird breit, nicht stark. |
 | 06.06. | Was nicht passt, wird passend gemacht. |
 | 07.06. | Gegessen wird, was auf den Tisch kommt. |
-| 08.06. | Wie's Wetter am Medardustag, so bleibt es sechs Wochen danach. |
+| 08.06. ★ | Wie's Wetter am Medardustag, so bleibt es sechs Wochen danach. |
 | 09.06. | Kleine Sünden bestraft der liebe Gott sofort. |
 | 10.06. | Wo Rauch ist, ist auch Feuer. |
 | 11.06. | Der Mensch denkt, Gott lenkt. |
@@ -208,13 +208,13 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 18.06. | Ein Freund in der Not ist Gold wert. |
 | 19.06. | Eile mit Weile - aber trödel nicht. |
 | 20.06. | Wer schweigt, stimmt zu. |
-| 21.06. | Sommeranfang! Der längste Tag des Jahres - genieß das Licht. |
+| 21.06. ★ | Sommeranfang! Der längste Tag des Jahres - genieß das Licht. |
 | 22.06. | Kommt Rat, kommt Tat. |
 | 23.06. | Heute ist ein guter Tag für einen guten Tag. |
-| 24.06. | Vor Johanni bitt um Regen, nachher kommt er ungelegen. |
+| 24.06. ★ | Vor Johanni bitt um Regen, nachher kommt er ungelegen. |
 | 25.06. | Ein Glas Wasser trinken - deine Zellen sagen danke. |
 | 26.06. | Kurz aufstehen, strecken, weiter geht's! |
-| 27.06. | Wie das Wetter am Siebenschläfertag, so es sieben Wochen bleiben mag. |
+| 27.06. ★ | Wie das Wetter am Siebenschläfertag, so es sieben Wochen bleiben mag. |
 | 28.06. | Pause machen ist auch Arbeit - für den Kopf. |
 | 29.06. | Lächle! Ich mach's auch. |
 | 30.06. | Du schaffst das. Ich glaub an dich! |
@@ -224,7 +224,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | Tag | Spruch |
 |---|---|
 | 01.07. | Heute schon gelobt worden? Dann jetzt: Gut gemacht! |
-| 02.07. | Regnet's an Mariä Heimsuchung, regnet's vierzig Tage lang. |
+| 02.07. ★ | Regnet's an Mariä Heimsuchung, regnet's vierzig Tage lang. |
 | 03.07. | Ein kleiner Schritt ist auch ein Schritt. |
 | 04.07. | Fenster auf, frische Luft rein! |
 | 05.07. | Ruf mal wieder jemanden an, den du magst. |
@@ -247,7 +247,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 22.07. | Freundlichkeit ist ansteckend. |
 | 23.07. | Heute ist der Tag für eine kleine Überraschung. |
 | 24.07. | Danke sagen macht glücklich - probier's aus. |
-| 25.07. | Ist es hell am Jakobstag, viel Früchte man erwarten mag. |
+| 25.07. ★ | Ist es hell am Jakobstag, viel Früchte man erwarten mag. |
 | 26.07. | Grübeln hilft nicht, Machen schon. |
 | 27.07. | Wer lacht, hat mehr vom Tag. |
 | 28.07. | Neugier ist der Anfang von allem. |
@@ -268,12 +268,12 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 07.08. | Heute ist ein guter Tag, um etwas Neues zu lernen. |
 | 08.08. | Ein Spaziergang am Mittag wirkt Wunder. |
 | 09.08. | Nimm dir fünf Minuten nur für dich. |
-| 10.08. | Laurentius heiter und gut, einen schönen Herbst verheißen tut. |
+| 10.08. ★ | Laurentius heiter und gut, einen schönen Herbst verheißen tut. |
 | 11.08. | Was würdest du heute tun, wenn du keine Angst hättest? |
 | 12.08. | Gute Laune ist auch eine Entscheidung. |
 | 13.08. | Heute nichts verschieben - nur eine Sache. |
 | 14.08. | Bleib neugierig! |
-| 15.08. | Hat unsre Frau gut Wetter, wenn sie zum Himmel fährt, gewiss sie guten Wein beschert. |
+| 15.08. ★ | Hat unsre Frau gut Wetter, wenn sie zum Himmel fährt, gewiss sie guten Wein beschert. |
 | 16.08. | Kleine Freuden sind auch Freuden. |
 | 17.08. | Lob dich heute mal selbst. |
 | 18.08. | Gemeinsam lachen verbindet. |
@@ -282,7 +282,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 21.08. | Dein Rücken freut sich über eine gerade Haltung. |
 | 22.08. | Hast du heute schon Sonne getankt? |
 | 23.08. | Ein Buch, eine Decke, ein Tee - perfekt. |
-| 24.08. | Wie Bartholomäus sich hält, so ist der ganze Herbst bestellt. |
+| 24.08. ★ | Wie Bartholomäus sich hält, so ist der ganze Herbst bestellt. |
 | 25.08. | Plane heute etwas, auf das du dich freust. |
 | 26.08. | Die Welt ist voller Wunder. Schau hin! |
 | 27.08. | Nicht alles muss heute fertig werden. |
@@ -295,7 +295,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 
 | Tag | Spruch |
 |---|---|
-| 01.09. | Ist Ägidius ein heller Tag, ich dir schönen Herbst ansag. |
+| 01.09. ★ | Ist Ägidius ein heller Tag, ich dir schönen Herbst ansag. |
 | 02.09. | Singen macht froh - auch unter der Dusche. |
 | 03.09. | Ausprobieren ist besser als Grübeln. |
 | 04.09. | Ruhe bewahren und Tee trinken. |
@@ -316,14 +316,14 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 19.09. | Ein Kompliment am Tag - verteile es! |
 | 20.09. | Lachen verbindet mehr als Kabel. |
 | 21.09. | Ich hab heute schon dreimal gelächelt. Und du? |
-| 22.09. | Herbstanfang! Zeit für Tee, Kerzen und bunte Blätter. |
+| 22.09. ★ | Herbstanfang! Zeit für Tee, Kerzen und bunte Blätter. |
 | 23.09. | Alles wird gut. Und wenn nicht, ist es noch nicht das Ende. |
 | 24.09. | Frische Luft, frische Ideen. |
 | 25.09. | Heute ist ein Geschenk - pack es aus! |
 | 26.09. | Ich bin klein, aber ich freu mich riesig, dass du da bist. |
 | 27.09. | Gönn dir was Schönes. |
 | 28.09. | Du hast heute schon viel geschafft. |
-| 29.09. | Wenn Michaeli Wind von Nord und Ost, so folgt ein harter Winter mit viel Frost. |
+| 29.09. ★ | Wenn Michaeli Wind von Nord und Ost, so folgt ein harter Winter mit viel Frost. |
 | 30.09. | Mach mal Pause - ich pass auf die Uhr auf. |
 
 ## Oktober
@@ -332,7 +332,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 |---|---|
 | 01.10. | Der Kühlschrank ruft? Erst ein Glas Wasser. |
 | 02.10. | Zähne zusammenbeißen ist gut - lächeln ist besser. |
-| 03.10. | Tag der Deutschen Einheit - gemeinsam sind wir stark. |
+| 03.10. ★ | Tag der Deutschen Einheit - gemeinsam sind wir stark. |
 | 04.10. | Heute schon Danke gesagt? |
 | 05.10. | Wer sich bewegt, bleibt in Bewegung. |
 | 06.10. | Schau mal aus dem Fenster - was siehst du? |
@@ -345,7 +345,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 13.10. | Heute ist Superheldentag. Umhang optional. |
 | 14.10. | Dein Lächeln steht dir gut. |
 | 15.10. | Mit Humor geht alles leichter. |
-| 16.10. | Auf Sankt Gallentag muss jeder Apfel in seinen Sack. |
+| 16.10. ★ | Auf Sankt Gallentag muss jeder Apfel in seinen Sack. |
 | 17.10. | Atme. Du machst das gut. |
 | 18.10. | Spiel mal wieder etwas - einfach so. |
 | 19.10. | Wolken ziehen vorüber. |
@@ -357,16 +357,16 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 25.10. | Heute ist ein guter Tag zum Aufräumen - im Kopf. |
 | 26.10. | Freu dich über Kleinigkeiten. |
 | 27.10. | Fang mit dem Schwierigsten an - danach wird's leicht. |
-| 28.10. | Simon und Juda hängen an die Stauden Schnee. |
+| 28.10. ★ | Simon und Juda hängen an die Stauden Schnee. |
 | 29.10. | Einfach mal machen - könnte ja gut werden. |
 | 30.10. | Was du liebst, lass wachsen. |
-| 31.10. | Süßes oder Saures! Heute ist Halloween. |
+| 31.10. ★ | Süßes oder Saures! Heute ist Halloween. |
 
 ## November
 
 | Tag | Spruch |
 |---|---|
-| 01.11. | Allerheiligen bringt oft den Nachsommer. |
+| 01.11. ★ | Allerheiligen bringt oft den Nachsommer. |
 | 02.11. | Hast du heute schon etwas Neues entdeckt? |
 | 03.11. | Ich glaub, heute wird's gut. |
 | 04.11. | Kleine Taten, große Wirkung. |
@@ -376,7 +376,7 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 08.11. | Durchatmen, weitermachen. |
 | 09.11. | Glück ist, wenn der Akku voll ist. |
 | 10.11. | Erholung ist kein Luxus. |
-| 11.11. | Ist um Martini der Baum schon kahl, macht der Winter keine Qual. Helau und Alaaf! |
+| 11.11. ★ | Ist um Martini der Baum schon kahl, macht der Winter keine Qual. Helau und Alaaf! |
 | 12.11. | Mach was draus! |
 | 13.11. | Heute ist ein Tag zum Lächeln. |
 | 14.11. | Wer träumt, plant schon ein bisschen. |
@@ -390,30 +390,30 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 22.11. | Gib nicht auf - der Knoten platzt bestimmt. |
 | 23.11. | Fröhlichkeit ist die beste Uniform. |
 | 24.11. | Einmal tief durchlüften - Kopf und Zimmer. |
-| 25.11. | Wie's um Katharina trüb oder rein, so wird auch der nächste Februar sein. |
+| 25.11. ★ | Wie's um Katharina trüb oder rein, so wird auch der nächste Februar sein. |
 | 26.11. | Heute zählt jeder kleine Fortschritt. |
 | 27.11. | Vergiss nicht zu essen. Ich erinnere dich gern. |
 | 28.11. | Ein freundliches Wort wärmt drei Wintermonate. |
 | 29.11. | Wer pflanzt, glaubt an morgen. |
-| 30.11. | Andreasschnee tut Korn und Weizen weh. |
+| 30.11. ★ | Andreasschnee tut Korn und Weizen weh. |
 
 ## Dezember
 
 | Tag | Spruch |
 |---|---|
-| 01.12. | Das erste Türchen ist offen - die Adventszeit beginnt! |
+| 01.12. ★ | Das erste Türchen ist offen - die Adventszeit beginnt! |
 | 02.12. | Das Glück liegt oft auf dem Weg, nicht am Ziel. |
 | 03.12. | Mach heute jemandem eine Freude. |
-| 04.12. | Barbaratag: Kirschzweige ins Wasser - zu Weihnachten blühen sie. |
+| 04.12. ★ | Barbaratag: Kirschzweige ins Wasser - zu Weihnachten blühen sie. |
 | 05.12. | Was du gibst, kommt zurück. |
-| 06.12. | Stiefel geputzt? Heute ist Nikolaus! |
+| 06.12. ★ | Stiefel geputzt? Heute ist Nikolaus! |
 | 07.12. | Lass den Tag gut ausklingen. |
 | 08.12. | Morgen ist ein neuer Versuch. |
 | 09.12. | Ich bin stolz auf dich. |
 | 10.12. | Nimm's leicht. |
 | 11.12. | Ein Lachen verbindet schneller als jedes WLAN. |
 | 12.12. | Pausen machen produktiv. |
-| 13.12. | Sankt Luzia - ein Licht in der dunklen Zeit. |
+| 13.12. ★ | Sankt Luzia - ein Licht in der dunklen Zeit. |
 | 14.12. | Ein gutes Gespräch ist wie ein Spaziergang für die Seele. |
 | 15.12. | Du darfst auch mal nein sagen. |
 | 16.12. | Hab einen wunderbaren Tag! |
@@ -421,14 +421,14 @@ stammt aus [`tools/sprueche.py`](../tools/sprueche.py) und wird mit `python3 too
 | 18.12. | Kleiner Tipp: Wasser trinken, Schultern locker, lächeln. |
 | 19.12. | Was zählt, ist der nächste Schritt. |
 | 20.12. | Beginne den Tag mit einem Lächeln. |
-| 21.12. | Winteranfang! Die längste Nacht - ab morgen wird es wieder heller. |
+| 21.12. ★ | Winteranfang! Die längste Nacht - ab morgen wird es wieder heller. |
 | 22.12. | Mach dein Ding. |
 | 23.12. | Bleib, wie du bist - aber trink mehr Wasser. |
-| 24.12. | Frohe Weihnachten! Schöne Stunden mit deinen Liebsten. |
-| 25.12. | Frohe Weihnachten! Heute darf genascht werden. |
-| 26.12. | Zweiter Weihnachtstag - Zeit für Ruhe und Reste. |
+| 24.12. ★ | Frohe Weihnachten! Schöne Stunden mit deinen Liebsten. |
+| 25.12. ★ | Frohe Weihnachten! Heute darf genascht werden. |
+| 26.12. ★ | Zweiter Weihnachtstag - Zeit für Ruhe und Reste. |
 | 27.12. | Freude teilen verdoppelt sie. |
 | 28.12. | Nichts ist so beständig wie der Wandel. |
 | 29.12. | Mit Geduld und Spucke fängt man eine Mucke. |
 | 30.12. | Wer Gutes tut, dem wird Gutes getan. |
-| 31.12. | Silvester! Danke für das Jahr - auf ein gutes neues! |
+| 31.12. ★ | Silvester! Danke für das Jahr - auf ein gutes neues! |

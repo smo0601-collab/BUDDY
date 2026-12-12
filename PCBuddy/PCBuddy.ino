@@ -78,6 +78,7 @@ struct Settings {
   bool    spOn = false;
   uint16_t spFrom = 7 * 60, spTo = 20 * 60;   // Zeitfenster (Minuten ab 0:00)
   uint8_t spEvery = 60;              // alle … Minuten wiederholen (0 = einmal am Tag)
+  uint8_t spMode = 0;                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
   String  spList;                    // eigene Sprüche, einer pro Zeile ("24.12. Text" = nur an dem Tag)
 };
 
@@ -359,6 +360,7 @@ void loadSettings() {
   cfg.spFrom      = prefs.getUShort("spFrom", 7 * 60) % 1440;
   cfg.spTo        = prefs.getUShort("spTo", 20 * 60) % 1440;
   cfg.spEvery     = prefs.getUChar("spEvery", 60);
+  cfg.spMode      = min<uint8_t>(prefs.getUChar("spMode", 0), 2);
   cfg.spList      = prefs.getString("spList", "");
   prefs.end();
 }
@@ -410,6 +412,7 @@ void saveSettings() {
   prefs.putUShort("spFrom", cfg.spFrom);
   prefs.putUShort("spTo", cfg.spTo);
   prefs.putUChar("spEvery", cfg.spEvery);
+  prefs.putUChar("spMode", cfg.spMode);
   prefs.putString("spList", cfg.spList);
   prefs.end();
 }
@@ -2930,12 +2933,35 @@ bool spDatePrefix(const String& l, int& dd, int& mo, int& yy, int& rest) {
   return true;
 }
 
+bool spFixedDay(int idx) { return (SP_FIXED[idx >> 3] >> (idx & 7)) & 1; }
+
+// Zufällige, aber für den Tag feste Position 0..n-1: läuft ohne Wiederholung durch alle n,
+// bevor sich etwas wiederholt (Schrittweite teilerfremd zu n, Startpunkt je Jahr verschieden).
+int spDailyPick(uint32_t day, int n, uint32_t salt) {
+  if (n <= 1) return 0;
+  static const uint16_t STEP[] = {7919, 6173, 4801, 3389, 2311, 1597, 1009, 677};
+  uint32_t h = ckHash(salt * 2654435761u + 0x9E37);
+  uint32_t a = STEP[h % 8];
+  auto gcd = [](uint32_t x, uint32_t y) { while (y) { uint32_t t = x % y; x = y; y = t; } return x; };
+  while (gcd((uint32_t)n, a) != 1) a++;                 // teilerfremd -> volle Runde ohne Wiederholung
+  return (int)((a * (uint64_t)(day % n) + (h >> 8) % n) % n);
+}
+
+// k-ter eingebauter Spruch, der an keinen Tag gebunden ist (für den Zufallsmodus)
+int spFreeIndex(int k) {
+  for (int i = 0; i < 366; i++) if (!spFixedDay(i) && k-- == 0) return i;
+  return 0;
+}
+
+int     spLastIdx = -1;         // bei "jede Anzeige neu": nicht zweimal hintereinander denselben
+
 // Spruch für einen Tag; src: 0 eingebaut, 1 eigene Liste, 2 eigene Liste mit Datum
-String spruchFor(int y, int mo, int dd, uint8_t* src = nullptr);
-String spruchFor(int y, int mo, int dd, uint8_t* src) {
+// fresh = true: im Modus "jede Anzeige neu" einen neuen ziehen
+String spruchFor(int y, int mo, int dd, uint8_t* src = nullptr, bool fresh = false);
+String spruchFor(int y, int mo, int dd, uint8_t* src, bool fresh) {
   const String& L = cfg.spList;
   int count = 0;
-  // 1. Durchgang: Datumszeilen für heute, sonst normale Zeilen zählen
+  // 1. Durchgang: Datumszeilen für heute haben immer Vorrang, sonst normale Zeilen zählen
   for (int a = 0, b; a < (int)L.length(); a = b + 1) {
     b = L.indexOf('\n', a); if (b < 0) b = L.length();
     String l = L.substring(a, b); l.trim();
@@ -2947,8 +2973,16 @@ String spruchFor(int y, int mo, int dd, uint8_t* src) {
     }
     count++;
   }
-  if (count) {                                          // eigene Liste: jeden Tag die nächste Zeile
-    int want = (int)(((daysFromCivil(y, mo, dd) % count) + count) % count);
+  uint32_t day = (uint32_t)daysFromCivil(y, mo, dd);
+  if (count) {                                          // eigene Liste
+    int want;
+    if (cfg.spMode == 0) want = (int)(day % count);
+    else if (cfg.spMode == 1) want = spDailyPick(day, count, y);
+    else {
+      want = fresh || spLastIdx < 0 || spLastIdx >= count ? (int)(esp_random() % count) : spLastIdx;
+      if (fresh && count > 1 && want == spLastIdx) want = (want + 1 + esp_random() % (count - 1)) % count;
+      spLastIdx = want;
+    }
     for (int a = 0, b; a < (int)L.length(); a = b + 1) {
       b = L.indexOf('\n', a); if (b < 0) b = L.length();
       String l = L.substring(a, b); l.trim();
@@ -2959,14 +2993,33 @@ String spruchFor(int y, int mo, int dd, uint8_t* src) {
     }
   }
   if (src) *src = 0;
-  return String(SPRUECHE[spDayIndex(mo, dd)]);
+  int idx = spDayIndex(mo, dd);
+  if (cfg.spMode == 0 || spFixedDay(idx)) return String(SPRUECHE[idx]);   // Feiertage/Bauernregeln bleiben an ihrem Tag
+  int nFree = 366 - SP_FIXED_COUNT;
+  int k;
+  if (cfg.spMode == 1) k = spDailyPick(day, nFree, y);
+  else {
+    k = fresh || spLastIdx < 0 || spLastIdx >= nFree ? (int)(esp_random() % nFree) : spLastIdx;
+    if (fresh && k == spLastIdx) k = (k + 1 + esp_random() % (nFree - 1)) % nFree;
+    spLastIdx = k;
+  }
+  return String(SPRUECHE[spFreeIndex(k)]);
 }
 
-String spruchHeute(uint8_t* src = nullptr);
-String spruchHeute(uint8_t* src) {
+uint32_t spCurDay = 0;          // "jede Anzeige neu": aktueller Spruch gilt für diesen Tag
+String   spCur;
+
+String spruchHeute(uint8_t* src = nullptr, bool fresh = false);
+String spruchHeute(uint8_t* src, bool fresh) {
   if (!timeValid()) { if (src) *src = 0; return ""; }
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  return spruchFor(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday, src);
+  int y = lt.tm_year + 1900, mo = lt.tm_mon + 1, dd = lt.tm_mday;
+  if (cfg.spMode != 2) return spruchFor(y, mo, dd, src);
+  uint32_t day = (uint32_t)daysFromCivil(y, mo, dd);
+  static uint8_t curSrc = 0;
+  if (fresh || day != spCurDay || !spCur.length()) { spCur = spruchFor(y, mo, dd, &curSrc, true); spCurDay = day; }
+  if (src) *src = curSrc;
+  return spCur;
 }
 
 bool spInWindow(uint16_t m) {
@@ -2976,7 +3029,7 @@ bool spInWindow(uint16_t m) {
 }
 
 void spShow() {
-  String s = spruchHeute();
+  String s = spruchHeute(nullptr, cfg.spMode == 2);
   if (!s.length()) return;
   int8_t ret = (mode == M_INFO || (mode == M_CLOCK && !quietScreen)) ? (int8_t)mode : -1;
   startMarquee("Spruch des Tages: " + s, false);
@@ -3724,6 +3777,7 @@ void handleGetSettings() {
   snprintf(hm, sizeof(hm), "%02u:%02u", cfg.spTo / 60, cfg.spTo % 60);
   j += ",\"sp_to\":\"" + String(hm) + "\"";
   j += ",\"sp_every\":" + String(cfg.spEvery);
+  j += ",\"sp_mode\":" + String(cfg.spMode);
   j += ",\"sp_list\":\"" + jsonEsc(cfg.spList) + "\"}";
   sendJson(j);
 }
@@ -3780,6 +3834,7 @@ void handleSaveSettings() {
   if (server.hasArg("sp_from")) cfg.spFrom = parseHM(server.arg("sp_from"), cfg.spFrom);
   if (server.hasArg("sp_to"))   cfg.spTo   = parseHM(server.arg("sp_to"), cfg.spTo);
   if (server.hasArg("sp_every")) cfg.spEvery = constrain(server.arg("sp_every").toInt(), 0, 240);
+  if (server.hasArg("sp_mode")) { cfg.spMode = constrain(server.arg("sp_mode").toInt(), 0, 2); spCurDay = 0; }
   if (server.hasArg("sp_list")) {
     String l = server.arg("sp_list");
     l.replace("\r", "");
@@ -4084,7 +4139,7 @@ void setupServer() {
       time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
       s = spruchFor(lt.tm_year + 1900, mo, dd, &src);
     } else s = spruchHeute(&src);
-    if (server.hasArg("show") && s.length()) spShow();
+    if (server.hasArg("show") && s.length()) { spShow(); if (!server.hasArg("date")) s = spruchHeute(&src); }   // Zufallsmodus: neu gezogen
     static const char* const SRC[3] = {"eingebaut", "eigene Liste", "eigene Liste (Datum)"};
     sendJson("{\"ok\":true,\"on\":" + String(cfg.spOn ? "true" : "false") + ",\"text\":\"" + jsonEsc(s) +
              "\",\"source\":\"" + SRC[src] + "\"}");

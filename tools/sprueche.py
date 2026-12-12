@@ -420,4 +420,11 @@ if __name__ == "__main__":
         for day, t in zip(days, out):
             esc = t.replace("\\", "\\\\").replace('"', '\\"')
             f.write('  "%s",   // %s.%s.\n' % (esc, day[3:], day[:2]))
-        f.write("};\n")
+        f.write("};\n\n")
+        # Bitmaske: Tage mit festem Spruch (Feiertag/Bauernregel) – bleiben auch im Zufallsmodus an ihrem Tag
+        bits = [0] * 46
+        for i, day in enumerate(days):
+            if day in DATED: bits[i // 8] |= 1 << (i % 8)
+        f.write("// Tage mit festem Spruch (Feiertage, Bauernregeln): Bit i = Tag-Index i\n")
+        f.write("const uint8_t SP_FIXED[46] = {" + ", ".join("0x%02X" % v for v in bits) + "};\n")
+        f.write("const uint16_t SP_FIXED_COUNT = %d;\n" % sum(1 for d in days if d in DATED))

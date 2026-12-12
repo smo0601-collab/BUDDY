@@ -242,17 +242,21 @@ Bei einer **Termin-Erinnerung** reicht einmal Tippen.
 
 <img src="docs/img/spruch-des-tages.png" alt="Info-Folie Spruch des Tages und Lauftext" width="760">
 
-Im Dashboard unter **Text → Spruch des Tages**. Nur drei Einstellungen:
+Im Dashboard unter **Text → Spruch des Tages**. Nur vier Einstellungen:
 
 | Einstellung | Standard |
 |---|---|
 | An/Aus | aus |
 | Zeitfenster (von – bis) | 07:00 – 20:00 |
 | Wie oft | jede Stunde (oder einmal am Tag, alle 15/30 min, alle 2 h) |
+| Auswahl | passend zum Datum · zufällig, jeden Tag ein anderer · zufällig, bei jeder Anzeige neu |
 
 - **Für jeden Tag im Jahr ist ein Spruch eingebaut** – an den alten Lostagen die passende Bauernregel
   (Lichtmess, Eisheilige, Siebenschläfer, Martini …), an Feiertagen ein Gruß, sonst Sprichwörter und Mutmacher.
   Alle 366 stehen in [docs/SPRUECHE.md](docs/SPRUECHE.md).
+- **Zufällig:** Feiertage, Bauernregeln und deine Datumszeilen bleiben an ihrem Tag, alle anderen Sprüche kommen gemischt.
+  „Jeden Tag ein anderer“ bleibt den Tag über gleich und wiederholt sich erst, wenn alle einmal dran waren;
+  „bei jeder Anzeige neu“ zieht jedes Mal einen anderen (nie zweimal hintereinander denselben). Gilt auch für die eigene Liste.
 - **Eigene Sprüche** (optional): ein Spruch pro Zeile, jeden Tag kommt der nächste. Eine Zeile mit Datum vorne gilt nur an
   diesem Tag, z. B. `24.12. Frohe Weihnachten, Familie!` oder `14.03.2027 Oma wird 70!` – das geht auch zusammen mit den
   eingebauten Sprüchen.
@@ -423,7 +427,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.10.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.11.0**.
 
 ## Lizenz
 
