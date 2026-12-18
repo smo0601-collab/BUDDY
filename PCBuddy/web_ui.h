@@ -134,6 +134,10 @@ a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;
 .errstats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}.errstats div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
 .errstats b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.errstats span{font-size:11.5px;color:var(--mut);hyphens:auto}
 @media(max-width:520px){.errstats{grid-template-columns:repeat(2,1fr)}}
+.fbest{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 12px}.fbest div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
+.fbest small{display:block;color:var(--mut);font-size:11.5px}.fbest b{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.5px}.fbest b sup{font-size:14px;margin-left:1px}.fbest span{display:block;font-size:12.5px;color:var(--mut);margin-top:2px}
+.ftab{width:100%;border-collapse:collapse;font-size:13px}.ftab th{text-align:left;color:var(--mut);font-weight:500;font-size:11.5px;padding:4px 6px;border-bottom:1px solid var(--line)}
+.ftab td{padding:5px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.ftab td.n,.ftab th.n{text-align:right}.ftab tr.zu td{opacity:.45}.ftab .best{color:var(--acc);font-weight:700}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
 .pl .tm{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;min-width:66px;line-height:1.1}.pl .tm small{display:block;font-size:11.5px;font-weight:500;color:var(--mut)}
 .pl .tx{flex:1;min-width:0;cursor:pointer}.pl .tx b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
@@ -288,6 +292,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="hint">Die Uhr erscheint per Info-Folie, über „Uhr“ auf der Startseite und nachts im Ruhemodus.</div></div>
 <div class="card"><h2>Info-Folien (Doppeltipp)</h2>
 <label class="tg"><span>Wetter</span><input type="checkbox" name="sl_weather"></label>
+<label class="tg"><span>Spritpreise<small>E5 und E10, braucht einen API-Schlüssel (Tab Ort)</small></span><input type="checkbox" name="sl_fuel"></label>
 <label class="tg"><span>Uhr</span><input type="checkbox" name="sl_clock"></label>
 <label class="tg"><span>Wecker &amp; Termine</span><input type="checkbox" name="sl_events"></label>
 <label class="tg"><span>Spruch des Tages<small>nur wenn der Spruch des Tages eingeschaltet ist (Tab Text)</small></span><input type="checkbox" name="sl_spruch"></label>
@@ -336,6 +341,14 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="card"><h2>Gerätename</h2>
 <label>Name im Netzwerk (.local)</label><input type="text" name="host" placeholder="pcbuddy">
 <p class="hint">Dashboard danach unter http://<i>name</i>.local</p></div>
+<div class="card wide" id="fuelCard"><h2>Spritpreise</h2>
+<div class="row"><div><label>API-Schlüssel (Tankerkönig)</label><input type="text" name="fuel_key" id="fuelKey" autocomplete="off" spellcheck="false" placeholder="z. B. 00000000-0000-0000-0000-000000000000"></div>
+<div><label>Umkreis um den Standort</label><select name="fuel_rad"><option value="2">2 km</option><option value="5">5 km</option><option value="10">10 km</option><option value="15">15 km</option><option value="25">25 km</option></select></div></div>
+<p class="hint" id="fuelKeyHint">Den Schlüssel gibt es kostenlos auf <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="noopener" style="color:var(--acc)">creativecommons.tankerkoenig.de</a> (Reiter „API-Key“, kommt per E-Mail). Eintragen und unten speichern.</p>
+<div id="fuelBox"></div>
+<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="fuelLoad(1)">Jetzt abrufen</button><button class="btn bad" type="button" id="fuelDelBtn" onclick="fuelDel()" style="display:none">Schlüssel entfernen</button></div>
+<p class="hint">Gesucht wird um den Wetter-Standort; gezeigt wird je Sorte die günstigste <b>geöffnete</b> Tankstelle. PCBuddy fragt etwa alle 10 Minuten ab.
+Daten: <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="noopener" style="color:var(--acc)">Tankerkönig</a>, Quelle Markttransparenzstelle für Kraftstoffe (MTS-K), Lizenz CC BY 4.0. Alle Angaben ohne Gewähr.</p></div>
 </section>
 <div class="savebar" id="savebar"><span>Ungespeicherte Änderungen</span><button class="btn" type="button" onclick="loadCfg()">Verwerfen</button><button class="btn pri" type="submit">Speichern</button></div>
 </form>
@@ -525,10 +538,25 @@ async function errClear(){if(!confirm('Fehlerprotokoll und Zähler leeren?'))ret
 async function logClear(){if(!confirm('Protokoll leeren?'))return;await fetch('/api/log?clear=1',{method:'POST'});toast('Protokoll geleert');logLoad()}
 setInterval(()=>{if(curTab()==='sys'&&$('#logAuto').checked&&!document.hidden){logLoad();errLoad()}},5000);
 
+// ---- Spritpreise ----
+function fPrice(p,html){if(!p)return'–';const t=Math.round(p*1000),a=Math.floor(t/1000)+','+String(Math.floor(t/10)%100).padStart(2,'0'),b=t%10;return html?a+'<sup>'+b+'</sup>':a+b}
+async function fuelLoad(refresh){const box=$('#fuelBox');try{const j=await (await fetch('/api/fuel'+(refresh?'?refresh=1':''),{cache:'no-store'})).json();
+ if(!j.key){box.innerHTML='<div class="empty">Noch kein API-Schlüssel eingetragen.</div>';return}
+ if(refresh){toast('Wird abgerufen …');setTimeout(()=>fuelLoad(0),5000)}
+ if(!j.valid){box.innerHTML='<div class="empty">'+(j.err?'Abruf fehlgeschlagen: '+esc(j.err):'Preise werden geladen …')+'</div>';return}
+ const km=v=>String(v).replace('.',',')+' km',best=(t,b)=>'<div><small>'+t+' – günstigste geöffnete</small>'+(b?'<b>'+fPrice(b.p,1)+'</b><span>'+esc(b.name)+' · '+km(b.dist)+'</span>':'<b>–</b><span>keine geöffnete Tankstelle</span>')+'</div>';
+ const age=j.age<90?'gerade eben':'vor '+Math.round(j.age/60)+' min';
+ let h='<div class="fbest">'+best('Super E5',j.e5)+best('Super E10',j.e10)+'</div><p class="hint" style="margin:0 0 8px">'+j.total+' Tankstellen im Umkreis von '+j.rad+' km, '+j.open+' geöffnet · abgerufen '+age+(j.err?' · letzter Abruf fehlgeschlagen: '+esc(j.err):'')+'</p>';
+ if(j.stations.length){h+='<table class="ftab"><tr><th>Tankstelle (die nächsten)</th><th class="n">km</th><th class="n">E5</th><th class="n">E10</th></tr>'+j.stations.map(s=>{const b5=j.e5&&s.open&&Math.abs(s.e5-j.e5.p)<5e-4,b10=j.e10&&s.open&&Math.abs(s.e10-j.e10.p)<5e-4;
+   return '<tr class="'+(s.open?'':'zu')+'"><td>'+esc(s.name)+(s.open?'':' <small>(zu)</small>')+'</td><td class="n">'+String(s.dist).replace('.',',')+'</td><td class="n'+(b5?' best':'')+'">'+fPrice(s.e5)+'</td><td class="n'+(b10?' best':'')+'">'+fPrice(s.e10)+'</td></tr>'}).join('')+'</table>'}
+ box.innerHTML=h}catch(e){box.innerHTML='<div class="empty">Keine Verbindung zum Gerät.</div>'}}
+async function fuelDel(){if(!confirm('API-Schlüssel entfernen? Die Spritpreise werden dann nicht mehr abgerufen.'))return;
+ await fetch('/api/settings',{method:'POST',body:new URLSearchParams({fuel_key:'-'})});toast('Schlüssel entfernt');loadCfg();fuelLoad(0)}
+
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
- $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}}
+ $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}if(t==='place')fuelLoad(0)}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 function curTab(){return(location.hash||'#start').slice(1)}
 function setDirty(v){dirty=v;$('#savebar').classList.toggle('show',v&&FORM_TABS.includes(curTab()))}
@@ -583,6 +611,7 @@ async function poll(){try{const s=await (await fetch('/api/status',{cache:'no-st
 async function loadCfg(){try{const s=await (await fetch('/api/settings',{cache:'no-store'})).json();
  for(const el of F.elements){if(!el.name||!(el.name in s))continue;if(el.type==='checkbox')el.checked=!!s[el.name];else el.value=s[el.name]}
  $('#alMax').value=s.alarm_max;$('#evQuiet').checked=!!s.ev_quiet;
+ $('#fuelKey').value='';$('#fuelKey').placeholder=s.fuel_key_set?'gespeichert (…'+s.fuel_key_end+') – leer lassen = behalten':'z. B. 00000000-0000-0000-0000-000000000000';$('#fuelDelBtn').style.display=s.fuel_key_set?'':'none';
  ckInfo();spFill(s);cyFill(s);brV.textContent=s.bright+' %';qbV.textContent=s.quiet_bright+' %';skV.textContent=['','wenig','gering','mittel','hoch','sehr hoch'][s.shake_sens];$('#mqSpeed').value=s.mq_speed;spV.textContent=s.mq_speed;
  const known=TZ.some(t=>t[0]===s.tz);$('#tzsel').value=known?s.tz:'custom';$('#tz').style.display=known?'none':'';$('#wssid').value=s.ssid||'';
  setDirty(false)}catch(e){toast('Einstellungen konnten nicht geladen werden',1)}}

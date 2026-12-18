@@ -79,7 +79,11 @@ struct Settings {
   uint16_t spFrom = 7 * 60, spTo = 20 * 60;   // Zeitfenster (Minuten ab 0:00)
   uint8_t spEvery = 60;              // alle … Minuten wiederholen (0 = einmal am Tag)
   uint8_t spMode = 0;
-  bool    slSpruch = true;           // Info-Folie "Spruch des Tages" (nur wenn Spruch an)                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
+  bool    slSpruch = true;           // Info-Folie "Spruch des Tages" (nur wenn Spruch an)
+  // Spritpreise (Tankerkönig / MTS-K)
+  String  fuelKey;                   // persönlicher API-Schlüssel (leer = aus)
+  float   fuelRad = 5;               // Umkreis in km (1–25)
+  bool    slFuel = true;             // Info-Folie "Spritpreise" (nur mit Schlüssel)                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
   String  spList;                    // eigene Sprüche, einer pro Zeile ("24.12. Text" = nur an dem Tag)
 };
 
@@ -99,7 +103,7 @@ const char* const EMO_NAMES[E_COUNT] = {
   "heartbeat", "surprised", "dizzy", "laugh", "star", "confused", "uh"
 };
 
-enum Slide : uint8_t { S_WEATHER, S_CLOCK, S_EVENTS, S_SPRUCH, S_WIFI, S_IP, S_FW, S_COUNT };
+enum Slide : uint8_t { S_WEATHER, S_FUEL, S_CLOCK, S_EVENTS, S_SPRUCH, S_WIFI, S_IP, S_FW, S_COUNT };
 
 struct Particle { float x, y, vx, vy; int16_t life; uint8_t type; }; // 0 Herz, 1 z, 2 Funkeln
 struct Note { uint16_t f, ms; };
@@ -139,6 +143,11 @@ struct LogBuf   { uint32_t magic; uint16_t head, count, boot; LogEntry e[LOG_N];
 #define ERR_LEN 64
 struct ErrEntry { uint32_t t; uint32_t up; uint16_t boot; uint16_t count; uint8_t lvl; char m[ERR_LEN]; };
 struct ErrStore { uint16_t ver, head, count, pad; uint32_t crash, wdt, brown, wifi; ErrEntry e[ERR_N]; };
+// ---- Spritpreise ----
+#define FUEL_MAX_ST 12
+struct FuelStation { char name[28]; float dist, e5, e10; bool open; };   // Preis 0 = nicht verfügbar
+struct FuelBest    { float price, dist; char name[28]; };
+struct FuelData    { bool valid; uint32_t at; uint8_t total, open, n; FuelBest e5, e10; FuelStation st[FUEL_MAX_ST]; char err[64]; };
 struct CrashCtx { uint32_t magic, up, heapMin, heapNow; uint8_t mode; char last[48]; };   // was zuletzt los war (RTC)
 
 Settings    cfg;
@@ -629,6 +638,9 @@ void loadSettings() {
   cfg.spEvery     = prefs.getUChar("spEvery", 60);
   cfg.spMode      = min<uint8_t>(prefs.getUChar("spMode", 0), 2);
   cfg.slSpruch    = prefs.getBool("slSp", true);
+  cfg.fuelKey     = prefs.getString("fuelKey", "");
+  cfg.fuelRad     = constrain(prefs.getFloat("fuelRad", 5), 1.0f, 25.0f);
+  cfg.slFuel      = prefs.getBool("slFuel", true);
   cfg.spList      = prefs.getString("spList", "");
   prefs.end();
 }
@@ -682,6 +694,9 @@ void saveSettings() {
   prefs.putUChar("spEvery", cfg.spEvery);
   prefs.putUChar("spMode", cfg.spMode);
   prefs.putBool("slSp", cfg.slSpruch);
+  prefs.putString("fuelKey", cfg.fuelKey);
+  prefs.putFloat("fuelRad", cfg.fuelRad);
+  prefs.putBool("slFuel", cfg.slFuel);
   prefs.putString("spList", cfg.spList);
   prefs.end();
 }
@@ -1496,6 +1511,243 @@ void fetchWeather() {
   http.end();
 }
 
+// =====================================================================
+//  Spritpreise – Tankerkönig-API (Daten: MTS-K, Lizenz CC BY 4.0)
+//  Umkreissuche um den Wetter-Standort; gezeigt wird je Sorte die günstigste geöffnete Tankstelle.
+//  Abruf höchstens alle 10 min (+ zufälliger Versatz), nie öfter als 1x pro Minute, nur mit Schlüssel
+//  und eingeschalteter Folie – so wie es die Nutzungsbedingungen wünschen.
+// =====================================================================
+FuelData fuel;                               // letzter Stand (gelesen im loop, geschrieben in weatherTask)
+portMUX_TYPE fuelMux = portMUX_INITIALIZER_UNLOCKED;
+volatile bool fuelForce = true;
+uint32_t fuelLast = 0, fuelNextGap = 600000;
+
+void fuelReset() { portENTER_CRITICAL(&fuelMux); memset(&fuel, 0, sizeof(fuel)); portEXIT_CRITICAL(&fuelMux); }
+
+FuelData fuelGet() { FuelData f; portENTER_CRITICAL(&fuelMux); f = fuel; portEXIT_CRITICAL(&fuelMux); return f; }
+
+// Wert hinter "key": aus einem flachen JSON-Objekt; Zahl oder false/null (-> 0)
+float fjNum(const char* obj, const char* key) {
+  char k[24]; snprintf(k, sizeof(k), "\"%s\":", key);
+  const char* p = strstr(obj, k);
+  if (!p) return 0;
+  p += strlen(k);
+  while (*p == ' ') p++;
+  if (*p == 'f' || *p == 'n' || *p == 't') return *p == 't' ? 1 : 0;
+  return atof(p);
+}
+
+void fjStr(const char* obj, const char* key, char* out, size_t cap) {
+  out[0] = 0;
+  char k[24]; snprintf(k, sizeof(k), "\"%s\":", key);
+  const char* p = strstr(obj, k);
+  if (!p) return;
+  p += strlen(k);
+  while (*p == ' ') p++;
+  if (*p != '"') return;
+  p++;
+  size_t n = 0;
+  while (*p && *p != '"' && n + 1 < cap) {
+    if (*p == '\\' && p[1]) {                          // \uXXXX (Umlaute) -> UTF-8, sonst Zeichen übernehmen
+      if (p[1] == 'u' && strlen(p) >= 6) {
+        char h[5] = {p[2], p[3], p[4], p[5], 0}; unsigned cp = strtoul(h, nullptr, 16);
+        if (cp < 0x80) out[n++] = cp;
+        else if (cp < 0x800 && n + 2 < cap) { out[n++] = 0xC0 | (cp >> 6); out[n++] = 0x80 | (cp & 0x3F); }
+        p += 6; continue;
+      }
+      p++;
+    }
+    out[n++] = *p++;
+  }
+  while (n && ((uint8_t)out[n - 1] & 0xC0) == 0xC0) n--;   // kein halbes UTF-8-Zeichen am Ende
+  out[n] = 0;
+}
+
+// Name für die Anzeige: Marke, sonst Name; Großbuchstaben-Namen hübscher ("ARAL" -> "Aral")
+void fuelNice(const char* brand, const char* name, char* out, size_t cap) {
+  const char* src = brand[0] ? brand : name;
+  size_t n = strlen(src);
+  if (n > cap - 1) { n = cap - 1; while (n > 0 && ((uint8_t)src[n] & 0xC0) == 0x80) n--; }   // UTF-8-sicher kürzen
+  memcpy(out, src, n); out[n] = 0;
+  bool allUpper = true; int letters = 0;
+  for (const char* c = out; *c; c++) if (isalpha((uint8_t)*c)) { letters++; if (islower((uint8_t)*c)) allUpper = false; }
+  if (allUpper && letters > 3) {
+    bool first = true;
+    for (char* c = out; *c; c++) {
+      if (isalpha((uint8_t)*c)) { if (!first) *c = tolower(*c); first = false; }
+      else if (*c == ' ' || *c == '-') first = true;
+    }
+  }
+  for (int i = strlen(out) - 1; i >= 0 && out[i] == ' '; i--) out[i] = 0;
+}
+
+// Antwort wird beim Empfang Objekt für Objekt ausgewertet – es wird nie die ganze Antwort gespeichert.
+class FuelParser : public Stream {
+ public:
+  FuelData r;
+  char obj[720]; size_t len = 0;
+  bool inStations = false, inStr = false, esc = false, inObj = false, skip = false, okSeen = false, okVal = false;
+  char head[96]; size_t hlen = 0;              // Anfang der Antwort (für "ok"/"message")
+  String msg;
+  FuelParser() { memset(&r, 0, sizeof(r)); }
+  int available() override { return 0; }
+  int read() override { return -1; }
+  int peek() override { return -1; }
+  void flush() override {}
+  size_t write(const uint8_t* b, size_t n) override { for (size_t i = 0; i < n; i++) feed(b[i]); return n; }
+  size_t write(uint8_t c) override { feed(c); return 1; }
+  void station() {
+    obj[len] = 0;
+    char name[40], brand[40];
+    fjStr(obj, "name", name, sizeof(name));
+    fjStr(obj, "brand", brand, sizeof(brand));
+    FuelStation s;
+    fuelNice(brand, name, s.name, sizeof(s.name));
+    s.dist = fjNum(obj, "dist"); s.e5 = fjNum(obj, "e5"); s.e10 = fjNum(obj, "e10");
+    s.open = fjNum(obj, "isOpen") > 0.5f;
+    r.total++;
+    if (s.open) r.open++;
+    if (r.n < FUEL_MAX_ST) r.st[r.n++] = s;
+    auto best = [&](FuelBest& b, float p) {
+      if (!s.open || p < 0.5f || p > 5) return;
+      if (!b.price || p < b.price - 0.0005f || (fabsf(p - b.price) < 0.0005f && s.dist < b.dist)) {
+        b.price = p; b.dist = s.dist; strncpy(b.name, s.name, sizeof(b.name));
+      }
+    };
+    best(r.e5, s.e5); best(r.e10, s.e10);
+  }
+  void feed(char c) {
+    if (!inStations) {
+      if (hlen < sizeof(head) - 1) head[hlen++] = c;
+      static const char KEY[] = "\"stations\"";
+      static uint8_t m = 0;
+      if (hlen == 1) m = 0;
+      m = (c == KEY[m]) ? m + 1 : (c == KEY[0] ? 1 : 0);
+      if (m == sizeof(KEY) - 1) { inStations = true; m = 0; }
+      return;
+    }
+    if (!inObj) { if (c == '{') { inObj = true; len = 0; skip = false; inStr = false; esc = false; obj[len++] = c; } return; }
+    if (!skip) { if (len < sizeof(obj) - 1) obj[len++] = c; else skip = true; }
+    if (inStr) { if (esc) esc = false; else if (c == '\\') esc = true; else if (c == '"') inStr = false; return; }
+    if (c == '"') { inStr = true; return; }
+    if (c == '}') { inObj = false; if (!skip) station(); }
+  }
+};
+
+void fetchFuel() {
+  if (!cfg.fuelKey.length()) return;
+  WiFiClientSecure cl;
+  cl.setInsecure();
+  HTTPClient http;
+  http.setTimeout(12000);
+  char url[260];
+  snprintf(url, sizeof(url), "https://creativecommons.tankerkoenig.de/json/list.php?lat=%.4f&lng=%.4f&rad=%.0f&sort=dist&type=all&apikey=%s",
+           cfg.lat, cfg.lon, cfg.fuelRad, cfg.fuelKey.c_str());
+  FuelParser* fp = new FuelParser();                    // ~1 KB, nicht auf den Task-Stack
+  if (!fp) return;
+  if (!http.begin(cl, url)) { delete fp; return; }
+  int code = http.GET();
+  FuelData res; memset(&res, 0, sizeof(res));
+  if (code == 200) {
+    http.writeToStream(fp);
+    fp->head[fp->hlen] = 0;
+    bool ok = strstr(fp->head, "\"ok\":true") || strstr(fp->head, "\"ok\": true");
+    if (ok || fp->inStations) {
+      res = fp->r; res.valid = true; res.at = millis();
+      Serial.printf("[Sprit] %u Tankstellen (%u offen), E5 %.3f, E10 %.3f\n", res.total, res.open, res.e5.price, res.e10.price);
+    } else {
+      char m[60]; fjStr(fp->head, "message", m, sizeof(m));
+      snprintf(res.err, sizeof(res.err), "%s", m[0] ? m : "unerwartete Antwort");
+      pwarn("[Sprit] Tankerkönig: %s", res.err);
+    }
+  } else {
+    snprintf(res.err, sizeof(res.err), code == 403 || code == 401 ? "API-Schlüssel ungültig (HTTP %d)" : "HTTP-Fehler %d", code);
+    pwarn("[Sprit] %s", res.err);
+  }
+  http.end();
+  delete fp;
+  if (!res.valid) {                                      // bei Fehler die alten Preise behalten, nur Fehler merken
+    portENTER_CRITICAL(&fuelMux); strncpy(fuel.err, res.err, sizeof(fuel.err)); portEXIT_CRITICAL(&fuelMux);
+  } else { portENTER_CRITICAL(&fuelMux); fuel = res; portEXIT_CRITICAL(&fuelMux); }
+}
+
+// aus weatherTask: fällig?
+void fuelTick(uint32_t now) {
+  if (!cfg.fuelKey.length() || !cfg.slFuel) return;
+  bool due = fuelForce || !fuelLast || now - fuelLast > fuelNextGap;
+  if (!due || (fuelLast && now - fuelLast < 60000)) return;   // nie öfter als 1x pro Minute
+  fuelForce = false;
+  fetchFuel();
+  fuelLast = millis();
+  fuelNextGap = 600000 + esp_random() % 90000;          // 10 min + bis 90 s Zufall
+}
+
+// Preis im Tankstellen-Stil: "1,72" groß + "9" hochgestellt
+void drawFuelPrice(int x, int base, float p) {
+  char a[8], b[2];
+  int milli = (int)lroundf(p * 1000);
+  snprintf(a, sizeof(a), "%d,%02d", milli / 1000, (milli / 10) % 100);
+  b[0] = '0' + milli % 10; b[1] = 0;
+  d->setFont(u8g2_font_helvB14_tf);
+  d->drawStr(x, base, a);
+  int w = d->getStrWidth(a);
+  d->setFont(u8g2_font_helvB08_tf);
+  d->drawStr(x + w + 1, base - 6, b);
+}
+
+void drawFuelRow(int y, const char* sort, const FuelBest& b) {
+  d->setFont(u8g2_font_helvB08_tf);
+  d->drawStr(0, y + 13, sort);
+  if (!b.price) { d->setFont(u8g2_font_helvR08_tf); d->drawUTF8(24, y + 13, "keine offen"); return; }
+  drawFuelPrice(22, y + 16, b.price);
+  d->setFont(u8g2_font_helvR08_tf);
+  String n = b.name;
+  while (n.length() > 1 && d->getUTF8Width(n.c_str()) > 128 - 70) {
+    size_t cut = n.length() - 1; while (cut > 0 && ((uint8_t)n[cut] & 0xC0) == 0x80) cut--; n = n.substring(0, cut);
+  }
+  d->drawUTF8(70, y + 8, n.c_str());
+  char km[16]; snprintf(km, sizeof(km), "%.1f km", b.dist);
+  for (char* c = km; *c; c++) if (*c == '.') *c = ',';
+  d->drawStr(70, y + 18, km);
+}
+
+void drawFuelSlide() {
+  FuelData f = fuelGet();
+  char r[12]; snprintf(r, sizeof(r), "%.0f km", cfg.fuelRad);
+  slideHeader("Spritpreise");
+  if (!f.valid) {
+    d->setFont(u8g2_font_helvR08_tf);
+    if (f.err[0]) { drawCentered("Abruf fehlgeschlagen:", 32); String e = f.err; drawCentered(e.substring(0, 26).c_str(), 46); }
+    else drawCentered(wifiOk() ? "Preise werden geladen ..." : "kein WLAN", 38);
+    return;
+  }
+  drawFuelRow(13, "E5", f.e5);
+  d->drawHLine(0, 37, 128);
+  drawFuelRow(39, "E10", f.e10);
+}
+
+void handleFuel() {
+  if (server.hasArg("refresh")) fuelForce = true;
+  FuelData f = fuelGet();
+  String j; j.reserve(1400);
+  auto best = [](const FuelBest& b) -> String {
+    if (!b.price) return String("null");
+    return "{\"p\":" + String(b.price, 3) + ",\"dist\":" + String(b.dist, 1) + ",\"name\":\"" + jsonEsc(b.name) + "\"}";
+  };
+  j = "{\"ok\":true,\"key\":" + String(cfg.fuelKey.length() ? "true" : "false") + ",\"valid\":" + String(f.valid ? "true" : "false");
+  j += ",\"age\":" + String(f.valid ? (millis() - f.at) / 1000 : 0) + ",\"rad\":" + String(cfg.fuelRad, 0);
+  j += ",\"total\":" + String(f.total) + ",\"open\":" + String(f.open) + ",\"err\":\"" + jsonEsc(f.err) + "\"";
+  j += ",\"e5\":" + best(f.e5) + ",\"e10\":" + best(f.e10) + ",\"stations\":[";
+  for (int i = 0; i < f.n; i++) {
+    const FuelStation& s = f.st[i];
+    if (i) j += ",";
+    j += "{\"name\":\"" + jsonEsc(s.name) + "\",\"dist\":" + String(s.dist, 1) + ",\"e5\":" + String(s.e5, 3) + ",\"e10\":" + String(s.e10, 3) +
+         ",\"open\":" + String(s.open ? "true" : "false") + "}";
+  }
+  j += "]}";
+  sendJson(j);
+}
+
 extern volatile bool wifiForce;
 extern volatile uint8_t dnsFails;
 
@@ -1516,6 +1768,7 @@ void weatherTask(void*) {
       fetchWeather();
       wxLast = millis();
     }
+    if (wifiOk()) fuelTick(millis());
     vTaskDelay(pdMS_TO_TICKS(1000));
   }
 }
@@ -2487,6 +2740,7 @@ void clockDemo() {
 void buildSlides() {
   slideCount = 0;
   if (cfg.slWeather) slides[slideCount++] = S_WEATHER;
+  if (cfg.slFuel && cfg.fuelKey.length()) slides[slideCount++] = S_FUEL;
   if (cfg.slClock)   slides[slideCount++] = S_CLOCK;
   if (cfg.slEvents)  slides[slideCount++] = S_EVENTS;
   if (cfg.spOn && cfg.slSpruch) slides[slideCount++] = S_SPRUCH;
@@ -2551,6 +2805,9 @@ void drawInfo(uint32_t now) {
     case S_EVENTS:
       slideHeader("Wecker & Termine");
       drawPlanSlide();
+      break;
+    case S_FUEL:
+      drawFuelSlide();
       break;
     case S_SPRUCH:
       slideHeader("Spruch des Tages");
@@ -4137,6 +4394,10 @@ void handleGetSettings() {
   j += ",\"sp_every\":" + String(cfg.spEvery);
   j += ",\"sp_mode\":" + String(cfg.spMode);
   j += ",\"sl_spruch\":" + String(B(cfg.slSpruch));
+  j += ",\"sl_fuel\":" + String(B(cfg.slFuel));
+  j += ",\"fuel_rad\":" + String(cfg.fuelRad, 0);
+  j += ",\"fuel_key_set\":" + String(cfg.fuelKey.length() ? "true" : "false");
+  j += ",\"fuel_key_end\":\"" + (cfg.fuelKey.length() >= 4 ? cfg.fuelKey.substring(cfg.fuelKey.length() - 4) : String("")) + "\"";
   j += ",\"sp_list\":\"" + jsonEsc(cfg.spList) + "\"}";
   sendJson(j);
 }
@@ -4217,6 +4478,13 @@ void handleSaveSettings() {
   argBool("ev_quiet", cfg.evQuiet);
   argBool("sl_events", cfg.slEvents);
   argBool("sl_spruch", cfg.slSpruch);
+  argBool("sl_fuel", cfg.slFuel);
+  if (server.hasArg("fuel_rad")) { float r = constrain(server.arg("fuel_rad").toFloat(), 1.0f, 25.0f); if (r != cfg.fuelRad) { cfg.fuelRad = r; locChange = true; } }
+  if (server.hasArg("fuel_key")) {                     // leer = unverändert, "-" = löschen
+    String k = server.arg("fuel_key"); k.trim();
+    if (k == "-") { cfg.fuelKey = ""; fuelReset(); }
+    else if (k.length() >= 8 && k.length() <= 64 && k != cfg.fuelKey) { cfg.fuelKey = k; locChange = true; }
+  }
   if (server.hasArg("upd_pw")) {                          // leer = kein Passwort
     String pw = server.arg("upd_pw");
     if (pw.length() > 32) pw = pw.substring(0, 32);
@@ -4224,7 +4492,7 @@ void handleSaveSettings() {
   }
   saveSettings();
   plog("[Einstellungen] gespeichert (%d Felder)", server.args());
-  if (locChange) { wxValid = false; wxForce = true; }
+  if (locChange) { wxValid = false; wxForce = true; fuelReset(); fuelForce = true; }
   if (mode == M_INFO) { buildSlides(); slideIdx = 0; }
   if (mdnsChange && wifiOk() && !restart) startMdns();
   sendJson(String("{\"ok\":true,\"restart\":") + (restart ? "true" : "false") + ",\"host\":\"" + jsonEsc(cfg.host) + "\"}");
@@ -4568,6 +4836,7 @@ void setupServer() {
   webOn("/api/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
   webOn("/api/restart", []() { plog("[System] Neustart per Dashboard"); sendOk(); restartAt = millis() + 500; });
   webOn("/api/log", handleLog);
+  webOn("/api/fuel", handleFuel);
   webOn("/api/reset",   []() {
     sendOk();
     factoryReset();
