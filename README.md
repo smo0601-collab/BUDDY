@@ -43,7 +43,8 @@ komplett über eine Web-Oberfläche im Heimnetz steuern. Auch Firmware-Updates g
 | **7 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
 | **Wecker** | bis zu 8 Wecker mit Wochentagen, eigenem Gesicht, eigener Melodie, Vibration und Schlummern. Klingelt auch im Ruhemodus. |
 | **Termine** | bis zu 20 Termine, einmalig oder täglich/wöchentlich/monatlich/jährlich (Geburtstage), Erinnerung vorher, eigenes Gesicht und eigene Melodie |
-| **Info-Folien** | Wetter (Open-Meteo, ohne API-Key), Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
+| **Info-Folien** | Wetter (Open-Meteo, ohne API-Key), Spritpreise E5/E10, Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
+| **Spritpreise** | günstigste geöffnete Tankstelle im Umkreis für Super E5 und E10 (Tankerkönig / MTS-K, kostenloser API-Schlüssel) |
 | **Text** | Lauftext (Geschwindigkeit 1–10) oder stehender Text, mit Umlauten, ß, €, ° |
 | **Spruch des Tages** | jeden Tag ein anderer Spruch als Lauftext im eingestellten Zeitfenster – für jeden Tag im Jahr ist einer eingebaut, eigene Sprüche und Tages-Grüße möglich |
 | **Ruhemodus** | nach Zeitplan oder per 3× Tippen: gedimmt, ohne Ton, mit Schlafgesicht, Uhr oder Display aus |
@@ -259,6 +260,25 @@ Info-Folien und Uhr **bleiben offen, bis du doppelt tippst**.
 **Wenn ein Wecker klingelt:** **Tippen** oder **Schütteln** = schlummern, **2× tippen** oder **lang drücken** = aus.
 Bei einer **Termin-Erinnerung** reicht einmal Tippen.
 
+### Spritpreise
+
+<img src="docs/img/spritpreise.png" alt="Info-Folie Spritpreise mit E5 und E10" width="760">
+
+Die Info-Folie **Spritpreise** zeigt für **Super E5** und **Super E10** jeweils die günstigste *geöffnete* Tankstelle im
+Umkreis – Preis im Tankstellen-Stil, Marke und Entfernung.
+
+1. Kostenlosen API-Schlüssel holen: [creativecommons.tankerkoenig.de](https://creativecommons.tankerkoenig.de) → Reiter
+   „API-Key“ → Formular ausfüllen, der Schlüssel kommt per E-Mail.
+2. Im Dashboard unter **Ort & Zeit → Spritpreise** eintragen, Umkreis wählen (2–25 km, Standard 5 km), speichern.
+3. Gesucht wird um den **Wetter-Standort**. Die Folie lässt sich unter *Anzeige → Info-Folien* abschalten.
+
+Im Dashboard stehen zusätzlich die nächsten Tankstellen mit E5- und E10-Preis. PCBuddy fragt etwa alle 10 Minuten ab
+(mit zufälligem Versatz, nie öfter als einmal pro Minute), wie es die Nutzungsbedingungen wünschen.
+Daten: [Tankerkönig](https://creativecommons.tankerkoenig.de), Quelle Markttransparenzstelle für Kraftstoffe (MTS-K),
+Lizenz CC BY 4.0. Nur für Deutschland, alle Angaben ohne Gewähr.
+
+<img src="docs/img/spritpreise-dashboard.png" alt="Spritpreise im Dashboard" width="760">
+
 ### Spruch des Tages
 
 <img src="docs/img/spruch-des-tages.png" alt="Info-Folie Spruch des Tages und Lauftext" width="760">
@@ -343,7 +363,7 @@ Im Browser unter **http://pcbuddy.local**. Die Oberfläche läuft komplett auf d
 | **Wecker & Termine** | Wecker und Termine anlegen, bearbeiten, ein-/ausschalten, testen; Melodien probehören; Klingeldauer |
 | **Anzeige** | Display-Typ, Helligkeit, Drehen, Info-Folien, Ton, Sensoren, Live-Sensor-Test |
 | **Ruhemodus** | Zeitplan, Helligkeit, Anzeige, Ton/Vibration |
-| **Ort & Zeit** | Ortssuche fürs Wetter, Zeitzone, Gerätename |
+| **Ort & Zeit** | Ortssuche fürs Wetter, Zeitzone, Gerätename, Spritpreise (API-Schlüssel, Umkreis) |
 | **WLAN** | Verbindung anzeigen, Netz wechseln |
 | **System** | Fehlerprotokoll, Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
 
@@ -449,7 +469,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.13.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.14.0**.
 
 ## Lizenz
 

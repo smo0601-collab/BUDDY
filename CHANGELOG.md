@@ -2,6 +2,18 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.14.0
+
+- **Neu: Info-Folie Spritpreise** – für Super **E5** und **E10** die günstigste geöffnete Tankstelle im Umkreis mit Preis
+  (Tankstellen-Stil 1,64⁹), Marke und Entfernung.
+- Daten über die **Tankerkönig-API** (Quelle MTS-K, Lizenz CC BY 4.0); kostenloser API-Schlüssel nötig.
+  Gesucht wird um den Wetter-Standort, Umkreis 2–25 km (Standard 5 km).
+- Abruf etwa alle 10 Minuten mit zufälligem Versatz, nie öfter als 1× pro Minute, nur mit Schlüssel und eingeschalteter
+  Folie. Die Antwort wird beim Empfang ausgewertet (kein großer Speicherbedarf); bei Fehlern bleiben die letzten Preise.
+- Dashboard: **Ort & Zeit → Spritpreise** mit Schlüssel, Umkreis, günstigsten Preisen, Liste der nächsten Tankstellen und
+  „Jetzt abrufen“; Schalter für die Folie unter *Anzeige → Info-Folien*. Abruffehler stehen im Fehlerprotokoll.
+- API: `/api/fuel` (`?refresh=1`), Einstellungen `fuel_key`, `fuel_rad`, `sl_fuel`.
+
 ## v1.13.0
 
 - **Neu: Fehlerprotokoll** (System → Fehlerprotokoll): Warnungen und Fehler werden zusätzlich im Flash gespeichert und
