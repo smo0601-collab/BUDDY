@@ -2,6 +2,15 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.14.1
+
+- **Spritpreise nur noch bei Anzeige abrufen:** Abgerufen wird nur, solange die Folie „Spritpreise“ auf dem Display
+  steht. Beim Erscheinen sofort, wenn die Preise älter als 5 Minuten sind (oder fehlen).
+- Bleibt die Folie dauerhaft stehen: alle **15 Minuten** neue Preise, leicht zufällig versetzt (0–2 min).
+- Nach einem Fehler frühestens nach 2 Minuten erneut; „Jetzt abrufen“ im Dashboard geht weiterhin jederzeit
+  (mindestens 1 Minute Abstand). Ein Ortswechsel löst keinen Abruf mehr im Hintergrund aus.
+- Protokoll: jeder Abruf wird mit Anlass vermerkt. `/api/fuel` meldet zusätzlich `busy` und `shown`.
+
 ## v1.14.0
 
 - **Neu: Info-Folie Spritpreise** – für Super **E5** und **E10** die günstigste geöffnete Tankstelle im Umkreis mit Preis

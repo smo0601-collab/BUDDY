@@ -33,7 +33,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 |---|---|---|
 | `/api/text` | `text`, `mode=once\|loop\|static`, `speed=1…10`, `ms` (bei static, Standard 15000, `0` = bis Tippen) | Text anzeigen |
 | `/api/notify` | `text` | Ton + Vibration + Lauftext |
-| `/api/fuel` | `refresh=1` (neu abrufen) | Spritpreise: günstigste geöffnete Tankstelle für `e5`/`e10` (`p`, `name`, `dist`), die nächsten Tankstellen, Alter `age` in s |
+| `/api/fuel` | `refresh=1` (neu abrufen) | Spritpreise: günstigste geöffnete Tankstelle für `e5`/`e10` (`p`, `name`, `dist`), die nächsten Tankstellen, Alter `age` in s, `busy` (Abruf läuft), `shown` (Folie auf dem Display) |
 | `/api/spruch` | `show=1` (jetzt zeigen), `date=TT.MM.` (Spruch für ein Datum) | heutiger Spruch des Tages: `text`, `source` (`eingebaut` / `eigene Liste`), `on` |
 | `/api/info` | – | Info-Folien öffnen |
 | `/api/clock` | `style=0…7` (optional), `save=1` | Uhr zeigen (bis Doppeltipp). Mit `style` als Vorschau in diesem Design, mit `save=1` dauerhaft. |

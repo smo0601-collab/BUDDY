@@ -1514,15 +1514,25 @@ void fetchWeather() {
 // =====================================================================
 //  Spritpreise – Tankerkönig-API (Daten: MTS-K, Lizenz CC BY 4.0)
 //  Umkreissuche um den Wetter-Standort; gezeigt wird je Sorte die günstigste geöffnete Tankstelle.
-//  Abruf höchstens alle 10 min (+ zufälliger Versatz), nie öfter als 1x pro Minute, nur mit Schlüssel
-//  und eingeschalteter Folie – so wie es die Nutzungsbedingungen wünschen.
+//  Abgerufen wird nur, solange die Spritpreis-Folie auf dem Display steht:
+//   - erscheint sie und sind die Preise älter als 5 min (oder fehlen) -> sofort abrufen
+//   - bleibt sie stehen -> alle 15 min + zufälliger Versatz (0–120 s)
+//   - nach einem Fehler frühestens nach 2 min erneut; "Jetzt abrufen" im Dashboard geht immer (min. 60 s Abstand)
+//  So wie es die Nutzungsbedingungen wünschen (nicht öfter als alle 5 min, zufällig versetzt).
 // =====================================================================
 FuelData fuel;                               // letzter Stand (gelesen im loop, geschrieben in weatherTask)
 portMUX_TYPE fuelMux = portMUX_INITIALIZER_UNLOCKED;
-volatile bool fuelForce = true;
-uint32_t fuelLast = 0, fuelNextGap = 600000;
+volatile bool fuelForce = false;            // "Jetzt abrufen" aus dem Dashboard
+volatile bool fuelVisible = false;          // Folie steht gerade auf dem Display (gesetzt im loop)
+volatile bool fuelBusy = false;             // Abruf läuft
+uint32_t fuelLast = 0;                       // letzter Abrufversuch (0 = noch keiner seit Start/Reset)
+uint32_t fuelNextGap = 900000;               // Abstand bei dauerhaft angezeigter Folie
+#define FUEL_FRESH_MS   300000UL             // beim Erscheinen: abrufen, wenn älter als 5 min
+#define FUEL_RETRY_MS   120000UL             // nach Fehler
+#define FUEL_STAY_MS    900000UL             // dauerhaft angezeigt: alle 15 min ...
+#define FUEL_JITTER_MS  120000UL             // ... + 0–120 s Zufall
 
-void fuelReset() { portENTER_CRITICAL(&fuelMux); memset(&fuel, 0, sizeof(fuel)); portEXIT_CRITICAL(&fuelMux); }
+void fuelReset() { portENTER_CRITICAL(&fuelMux); memset(&fuel, 0, sizeof(fuel)); portEXIT_CRITICAL(&fuelMux); fuelLast = 0; }
 
 FuelData fuelGet() { FuelData f; portENTER_CRITICAL(&fuelMux); f = fuel; portEXIT_CRITICAL(&fuelMux); return f; }
 
@@ -1672,14 +1682,39 @@ void fetchFuel() {
 }
 
 // aus weatherTask: fällig?
+// Entscheidung als reine Funktion (testbar): soll jetzt abgerufen werden?
+//  vis      Folie steht gerade auf dem Display
+//  appeared Folie ist seit dem letzten Aufruf neu erschienen
+//  stayDue  wird beim Erscheinen festgelegt: true = Preise frisch genug, erst nach FUEL_STAY_MS wieder
+bool fuelDue(uint32_t now, bool force, bool vis, bool valid, uint32_t last, uint32_t gap) {
+  uint32_t age = now - last;
+  if (last && age < 60000) return false;                // nie öfter als 1x pro Minute
+  if (force) return true;
+  if (!vis) return false;                               // nur abrufen, wenn die Folie zu sehen ist
+  if (!last) return true;                               // noch nie abgerufen
+  if (!valid) return age >= FUEL_RETRY_MS;              // Fehler/keine Daten: nach 2 min erneut
+  return age >= gap;
+}
+
 void fuelTick(uint32_t now) {
-  if (!cfg.fuelKey.length() || !cfg.slFuel) return;
-  bool due = fuelForce || !fuelLast || now - fuelLast > fuelNextGap;
-  if (!due || (fuelLast && now - fuelLast < 60000)) return;   // nie öfter als 1x pro Minute
+  static bool wasVis = false;
+  if (!cfg.fuelKey.length() || !cfg.slFuel) { wasVis = false; return; }
+  bool vis = fuelVisible;
+  if (vis && !wasVis) {
+    // neu erschienen: sind die Preise älter als 5 min, gleich abrufen, sonst 15 min nach dem letzten Abruf
+    fuelNextGap = FUEL_FRESH_MS;
+    if (fuelLast && now - fuelLast < FUEL_FRESH_MS) fuelNextGap = FUEL_STAY_MS + esp_random() % FUEL_JITTER_MS;
+  }
+  wasVis = vis;
+  if (!fuelDue(now, fuelForce, vis, fuelGet().valid, fuelLast, fuelNextGap)) return;
+  bool forced = fuelForce;
   fuelForce = false;
+  fuelBusy = true;
+  plog("[Sprit] Abruf (%s)", forced ? "Dashboard" : !fuelLast ? "Folie angezeigt" : wasVis && fuelNextGap > FUEL_FRESH_MS ? "Folie dauerhaft angezeigt" : "Folie angezeigt");
   fetchFuel();
-  fuelLast = millis();
-  fuelNextGap = 600000 + esp_random() % 90000;          // 10 min + bis 90 s Zufall
+  fuelBusy = false;
+  fuelLast = millis(); if (!fuelLast) fuelLast = 1;
+  fuelNextGap = FUEL_STAY_MS + esp_random() % FUEL_JITTER_MS;   // bleibt die Folie stehen: 15 min + Zufall
 }
 
 // Preis im Tankstellen-Stil: "1,72" groß + "9" hochgestellt
@@ -1735,6 +1770,7 @@ void handleFuel() {
     return "{\"p\":" + String(b.price, 3) + ",\"dist\":" + String(b.dist, 1) + ",\"name\":\"" + jsonEsc(b.name) + "\"}";
   };
   j = "{\"ok\":true,\"key\":" + String(cfg.fuelKey.length() ? "true" : "false") + ",\"valid\":" + String(f.valid ? "true" : "false");
+  j += ",\"busy\":" + String(fuelBusy || fuelForce ? "true" : "false") + ",\"shown\":" + String(fuelVisible ? "true" : "false");
   j += ",\"age\":" + String(f.valid ? (millis() - f.at) / 1000 : 0) + ",\"rad\":" + String(cfg.fuelRad, 0);
   j += ",\"total\":" + String(f.total) + ",\"open\":" + String(f.open) + ",\"err\":\"" + jsonEsc(f.err) + "\"";
   j += ",\"e5\":" + best(f.e5) + ",\"e10\":" + best(f.e10) + ",\"stations\":[";
@@ -4492,7 +4528,7 @@ void handleSaveSettings() {
   }
   saveSettings();
   plog("[Einstellungen] gespeichert (%d Felder)", server.args());
-  if (locChange) { wxValid = false; wxForce = true; fuelReset(); fuelForce = true; }
+  if (locChange) { wxValid = false; wxForce = true; fuelReset(); }
   if (mode == M_INFO) { buildSlides(); slideIdx = 0; }
   if (mdnsChange && wifiOk() && !restart) startMdns();
   sendJson(String("{\"ok\":true,\"restart\":") + (restart ? "true" : "false") + ",\"host\":\"" + jsonEsc(cfg.host) + "\"}");
@@ -5119,6 +5155,7 @@ void loop() {
   logLoop();
   ringLoop(now);
   if (ckPreview >= 0 && mode != M_CLOCK && mode != M_MSG) ckPreview = -1;   // Vorschau endet mit der Uhr
+  fuelVisible = mode == M_INFO && slideCount && slides[slideIdx] == S_FUEL;
   if (mode == M_INFO && cfg.infoAuto && since(infoOpenedAt) > cfg.infoAuto * 60000UL) {
     plog("[Info] automatisch geschlossen");
     setEmotion(E_NEUTRAL, 0, false);

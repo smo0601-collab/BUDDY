@@ -347,7 +347,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <p class="hint" id="fuelKeyHint">Den Schlüssel gibt es kostenlos auf <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="noopener" style="color:var(--acc)">creativecommons.tankerkoenig.de</a> (Reiter „API-Key“, kommt per E-Mail). Eintragen und unten speichern.</p>
 <div id="fuelBox"></div>
 <div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="fuelLoad(1)">Jetzt abrufen</button><button class="btn bad" type="button" id="fuelDelBtn" onclick="fuelDel()" style="display:none">Schlüssel entfernen</button></div>
-<p class="hint">Gesucht wird um den Wetter-Standort; gezeigt wird je Sorte die günstigste <b>geöffnete</b> Tankstelle. PCBuddy fragt etwa alle 10 Minuten ab.
+<p class="hint">Gesucht wird um den Wetter-Standort; gezeigt wird je Sorte die günstigste <b>geöffnete</b> Tankstelle. Abgerufen wird nur, solange die Folie auf dem Display steht: beim Erscheinen, wenn die Preise älter als 5 Minuten sind, und bei dauerhafter Anzeige alle 15 Minuten (leicht zufällig versetzt).
 Daten: <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="noopener" style="color:var(--acc)">Tankerkönig</a>, Quelle Markttransparenzstelle für Kraftstoffe (MTS-K), Lizenz CC BY 4.0. Alle Angaben ohne Gewähr.</p></div>
 </section>
 <div class="savebar" id="savebar"><span>Ungespeicherte Änderungen</span><button class="btn" type="button" onclick="loadCfg()">Verwerfen</button><button class="btn pri" type="submit">Speichern</button></div>
@@ -543,7 +543,7 @@ function fPrice(p,html){if(!p)return'–';const t=Math.round(p*1000),a=Math.floo
 async function fuelLoad(refresh){const box=$('#fuelBox');try{const j=await (await fetch('/api/fuel'+(refresh?'?refresh=1':''),{cache:'no-store'})).json();
  if(!j.key){box.innerHTML='<div class="empty">Noch kein API-Schlüssel eingetragen.</div>';return}
  if(refresh){toast('Wird abgerufen …');setTimeout(()=>fuelLoad(0),5000)}
- if(!j.valid){box.innerHTML='<div class="empty">'+(j.err?'Abruf fehlgeschlagen: '+esc(j.err):'Preise werden geladen …')+'</div>';return}
+ if(!j.valid){box.innerHTML='<div class="empty">'+(j.busy||refresh?'Preise werden geladen …':j.err?'Abruf fehlgeschlagen: '+esc(j.err):'Noch keine Preise. Sie werden abgerufen, sobald die Folie „Spritpreise“ auf dem Display erscheint – oder jetzt mit „Jetzt abrufen“.')+'</div>';return}
  const km=v=>String(v).replace('.',',')+' km',best=(t,b)=>'<div><small>'+t+' – günstigste geöffnete</small>'+(b?'<b>'+fPrice(b.p,1)+'</b><span>'+esc(b.name)+' · '+km(b.dist)+'</span>':'<b>–</b><span>keine geöffnete Tankstelle</span>')+'</div>';
  const age=j.age<90?'gerade eben':'vor '+Math.round(j.age/60)+' min';
  let h='<div class="fbest">'+best('Super E5',j.e5)+best('Super E10',j.e10)+'</div><p class="hint" style="margin:0 0 8px">'+j.total+' Tankstellen im Umkreis von '+j.rad+' km, '+j.open+' geöffnet · abgerufen '+age+(j.err?' · letzter Abruf fehlgeschlagen: '+esc(j.err):'')+'</p>';

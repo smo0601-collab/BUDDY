@@ -272,8 +272,12 @@ Umkreis – Preis im Tankstellen-Stil, Marke und Entfernung.
 2. Im Dashboard unter **Ort & Zeit → Spritpreise** eintragen, Umkreis wählen (2–25 km, Standard 5 km), speichern.
 3. Gesucht wird um den **Wetter-Standort**. Die Folie lässt sich unter *Anzeige → Info-Folien* abschalten.
 
-Im Dashboard stehen zusätzlich die nächsten Tankstellen mit E5- und E10-Preis. PCBuddy fragt etwa alle 10 Minuten ab
-(mit zufälligem Versatz, nie öfter als einmal pro Minute), wie es die Nutzungsbedingungen wünschen.
+Im Dashboard stehen zusätzlich die nächsten Tankstellen mit E5- und E10-Preis.
+
+**Wann abgerufen wird:** nur, solange die Folie auf dem Display steht. Erscheint sie und sind die Preise älter als
+5 Minuten, holt PCBuddy sofort neue. Bleibt die Folie dauerhaft stehen, kommen alle 15 Minuten neue Preise, leicht
+zufällig versetzt (0–2 min). Nach einem Fehler wird es frühestens nach 2 Minuten erneut versucht. „Jetzt abrufen“
+im Dashboard geht jederzeit. Ohne Anzeige der Folie gibt es keinen Abruf.
 Daten: [Tankerkönig](https://creativecommons.tankerkoenig.de), Quelle Markttransparenzstelle für Kraftstoffe (MTS-K),
 Lizenz CC BY 4.0. Nur für Deutschland, alle Angaben ohne Gewähr.
 
@@ -469,7 +473,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.14.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.14.1**.
 
 ## Lizenz
 
