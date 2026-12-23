@@ -136,6 +136,8 @@ a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;
 @media(max-width:520px){.errstats{grid-template-columns:repeat(2,1fr)}}
 .fbest{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:6px 0 12px}.fbest div{border:1px solid var(--line);border-radius:10px;padding:10px 12px;background:var(--bg)}
 .fbest small{display:block;color:var(--mut);font-size:11.5px}.fbest b{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.5px}.fbest b sup{font-size:14px;margin-left:1px}.fbest span{display:block;font-size:12.5px;color:var(--mut);margin-top:2px}
+.rssi{width:100%;height:auto;max-height:170px;display:block;margin-top:10px}
+.newfw{border:1px solid var(--acc);border-radius:10px;padding:12px;margin:10px 0}.newfw ul{margin:8px 0;padding-left:18px;font-size:13px;color:var(--mut)}.newfw li{margin:3px 0}
 .ftab{width:100%;border-collapse:collapse;font-size:13px}.ftab th{text-align:left;color:var(--mut);font-weight:500;font-size:11.5px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .ftab td{padding:5px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.ftab td.n,.ftab th.n{text-align:right}.ftab tr.zu td{opacity:.45}.ftab .best{color:var(--acc);font-weight:700}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
@@ -292,6 +294,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="hint">Die Uhr erscheint per Info-Folie, über „Uhr“ auf der Startseite und nachts im Ruhemodus.</div></div>
 <div class="card"><h2>Info-Folien (Doppeltipp)</h2>
 <label class="tg"><span>Wetter</span><input type="checkbox" name="sl_weather"></label>
+<label class="tg"><span>Vorhersage<small>heute, morgen, übermorgen mit Regenwahrscheinlichkeit</small></span><input type="checkbox" name="sl_forecast"></label>
 <label class="tg"><span>Spritpreise<small>E5 und E10, braucht einen API-Schlüssel (Tab Ort)</small></span><input type="checkbox" name="sl_fuel"></label>
 <label class="tg"><span>Uhr</span><input type="checkbox" name="sl_clock"></label>
 <label class="tg"><span>Wecker &amp; Termine</span><input type="checkbox" name="sl_events"></label>
@@ -355,7 +358,13 @@ Daten: <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="no
 
 <!-- ============ WLAN ============ -->
 <section class="panel" data-p="wifi">
-<div class="card"><h2>Verbindung</h2><div class="kv"><b>Verbunden mit</b><span id="w_ssid">–</span><b>Signal</b><span id="w_rssi">–</span><b>IP</b><span id="w_ip">–</span></div></div>
+<div class="card"><h2>Verbindung</h2><div class="kv"><b>Verbunden mit</b><span id="w_ssid">–</span><b>Signal</b><span id="w_rssi">–</span><b>IP</b><span id="w_ip">–</span><b>Kanal</b><span id="w_ch">–</span><b>Zugangspunkt</b><span id="w_bs">–</span><b>Letzter Abbruch</b><span id="w_re">–</span></div>
+<div id="rssiBox"></div></div>
+<div class="card"><h2>Ersatz-WLAN &amp; Sendeleistung</h2>
+<form id="wf2"><label>Ersatz-WLAN (SSID)</label><input type="text" name="ssid" id="w2ssid" maxlength="32" placeholder="z. B. Gastnetz oder Handy-Hotspot"><label>Passwort</label><input type="password" name="pass" id="w2pass" maxlength="63" autocomplete="new-password">
+<label>Sendeleistung</label><select name="tx" id="w2tx"><option value="0">normal (8,5 dBm) – läuft auf jedem Board</option><option value="1">höher (13 dBm)</option><option value="2">maximal (19,5 dBm)</option></select>
+<div style="margin-top:12px"><button class="btn pri" type="submit">Speichern</button></div></form>
+<p class="hint">Ist das Haupt-WLAN weg, wechselt PCBuddy nach etwa einer halben Minute zum Ersatznetz. Leere SSID = kein Ersatznetz. Höhere Sendeleistung hilft bei schwachem Signal, klappt aber nicht mit jedem ESP32-C3 SuperMini – nach drei Fehlversuchen nimmt er automatisch wieder die normale.</p></div>
 <div class="card"><h2>WLAN wechseln</h2>
 <div class="flex"><button class="btn" id="scanBtn" type="button" onclick="scan()">Netze suchen</button><span class="hint" id="scanInfo"></span></div>
 <div id="nets"></div>
@@ -386,6 +395,7 @@ Daten: <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="no
 Hinweis: Die Anmeldung schützt vor fremdem Zugriff im Heimnetz, ist aber nicht verschlüsselt (kein HTTPS).</p></div>
 <div class="card"><h2>Firmware-Update per WLAN</h2>
 <div class="kv"><b>Installiert</b><span id="u_fw">–</span><b>Update möglich</b><span id="u_ota">–</span></div>
+<div id="u_new"></div><div class="flex" style="margin:8px 0"><button class="btn" type="button" id="u_chk" onclick="updCheck(1)">Nach neuer Version suchen</button><span class="hint" id="u_cmsg"></span></div>
 <div id="u_warn" class="warn" style="display:none"><b>Noch kein Update per WLAN möglich:</b> PCBuddy läuft mit einem Partitionsschema ohne zweiten App-Bereich (z.&nbsp;B. „Huge APP“).<br>
 Einmal per USB flashen mit:<br>• <b>Board: „ESP32C3 Dev Module“</b> (der Eintrag „Nologo ESP32C3 Super Mini“ bietet das passende Schema nicht an)<br>
 • <b>Partition Scheme: „Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)“</b><br>• USB CDC On Boot: Enabled<br>Die Einstellungen bleiben erhalten. Danach gehen alle weiteren Updates per WLAN.</div>
@@ -393,9 +403,15 @@ Einmal per USB flashen mit:<br>• <b>Board: „ESP32C3 Dev Module“</b> (der E
 <div id="u_pwrow" style="display:none"><label>Update-Passwort</label><input type="password" id="u_pw" autocomplete="off"></div>
 <div class="flex" style="margin-top:10px"><button class="btn pri" id="u_btn" onclick="doUpdate()">Update installieren</button><span class="hint" id="u_msg"></span></div>
 <div class="bar"><i id="u_bar"></i></div>
-<p class="hint">Die Einstellungen (WLAN, Ort, Ruhemodus …) bleiben erhalten. Während des Updates PCBuddy nicht ausschalten.
+<p class="hint">Die Einstellungen (WLAN, Ort, Ruhemodus …) bleiben erhalten. Während des Updates und in der ersten Minute danach PCBuddy nicht ausschalten: Läuft die neue Version nicht stabil, kehrt er von selbst zur alten zurück.
 Auch in der Arduino IDE erscheint PCBuddy als Netzwerk-Port (<i>name</i>.local).</p>
 <label>Update-Passwort festlegen (leer = keins)</label><div class="flex" style="flex-wrap:nowrap"><input type="password" id="u_newpw" maxlength="32" autocomplete="new-password"><button class="btn" onclick="setUpdPw()">Setzen</button></div></div>
+<div class="card"><h2>Sicherung</h2>
+<p class="hint" style="margin-top:0">Alle Einstellungen, Wecker, Termine und eigenen Sprüche in einer Datei – nützlich vor einer Neuinstallation per USB oder für ein zweites Gerät.</p>
+<label class="tg"><span>Mit Passwörtern<small>WLAN, Dashboard, Update und Sprit-Schlüssel – stehen dann lesbar in der Datei</small></span><input type="checkbox" id="bkSec"></label>
+<div class="flex" style="margin-top:10px"><button class="btn pri" type="button" onclick="bkSave()">Sicherung herunterladen</button></div>
+<label style="margin-top:14px">Sicherung einspielen</label><input type="file" id="bkFile" accept=".txt">
+<div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="bkLoad()">Einspielen</button></div></div>
 <div class="card"><h2>Wartung</h2>
 <div class="flex"><button class="btn" onclick="if(confirm('Neu starten?'))act('/api/restart')">Neustart</button>
 <button class="btn" onclick="if(confirm('WLAN-Setup-Portal öffnen? Die Verbindung zum Dashboard geht dabei evtl. verloren.'))act('/api/portal')">Setup-Portal</button>
@@ -556,7 +572,7 @@ async function fuelDel(){if(!confirm('API-Schlüssel entfernen? Die Spritpreise 
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
- $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}if(t==='place')fuelLoad(0)}
+ $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}if(t==='place')fuelLoad(0);if(t==='wifi')wfStats();if(t==='sys')updCheck(0)}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 function curTab(){return(location.hash||'#start').slice(1)}
 function setDirty(v){dirty=v;$('#savebar').classList.toggle('show',v&&FORM_TABS.includes(curTab()))}
@@ -585,7 +601,7 @@ function up(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.flo
 async function poll(){try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();
  $('#dot').className='dot on';$('#title').textContent=s.name;$('#subline').textContent=s.host+'.local · '+s.ip;
  $('#s_mode').textContent=s.mode;$('#s_emo').textContent=(EMO.find(e=>e[0]===s.emotion)||[0,0,s.emotion])[2];$('#s_time').textContent=s.time||'nicht synchronisiert';
- $('#s_wx').textContent=s.wx?(s.wx.temp.toFixed(1)+' °C · '+s.wx.text+' · '+s.city):'noch keine Daten';
+ $('#s_wx').textContent=s.wx?(s.wx.temp.toFixed(1)+' °C · '+s.wx.text+' · '+s.city+(s.wx.age>7200?' (vor '+Math.round(s.wx.age/3600)+' h)':'')):'noch keine Daten';
  isQuiet=!!s.quiet;$('#s_quiet').textContent=(s.quiet?'aktiv':'aus')+(s.quiet_mode==='auto'?' (Zeitplan)':' (manuell)');$('#s_br').textContent=s.bright+' %';
  ['on','off','auto'].forEach(k=>{$('#q_'+k).classList.toggle('on',s.quiet_mode===k);$('#q2_'+k).classList.toggle('on',s.quiet_mode===k)});
  if(document.activeElement!==$('#liveBr')){$('#liveBr').value=s.bright;lbV.textContent=s.bright+' %'}
@@ -598,9 +614,9 @@ async function poll(){try{const s=await (await fetch('/api/status',{cache:'no-st
  cyCur=s.cycle||0;$('#s_cy').textContent=CY_NAMES[cyCur]||'–';$('#qcy').classList.toggle('on',cyCur===1);
  $('#s_wifi').textContent=s.ssid?(s.ssid+' ('+s.rssi+' dBm)'):'nicht verbunden';$('#s_up').textContent=up(s.uptime);
  {const e=$('#s_err');const w=s.warn||0,f=s.errors||0;e.innerHTML=(!w&&!f)?'keine Fehler ✓':'<a href="#sys" style="color:'+(f?'#ef6461':'#e6b35a')+'">'+(f?f+' Fehler':'')+(f&&w?', ':'')+(w?w+' Warnung'+(w>1?'en':''):'')+'</a>'}
- $('#w_ssid').textContent=s.ssid||'–';$('#w_rssi').textContent=s.ssid?s.rssi+' dBm':'–';$('#w_ip').textContent=s.ip;
+ $('#w_ssid').textContent=s.ssid?s.ssid+(s.wifi_backup?' (Ersatznetz)':''):'–';$('#w_rssi').textContent=s.ssid?s.rssi+' dBm':'–';$('#w_ip').textContent=s.ip;
  $('#y_fw').textContent='v'+s.fw;$('#u_fw').textContent='v'+s.fw+(s.part?' ('+s.part+')':'');
- $('#u_ota').textContent=s.ota?'ja':'nein';$('#u_warn').style.display=s.ota?'none':'';$('#u_btn').disabled=!s.ota||updBusy;$('#u_pwrow').style.display=s.upd_pw?'':'none';$('#z_state').textContent=s.web_pw?'gesetzt ✓':'keins – jeder im WLAN hat Zugriff';$('#z_off').style.display=s.web_pw?'':'none';$('#y_oled').textContent=s.oled?'1,3" SH1106':'0,96" SSD1306';$('#y_heap').textContent=Math.round(s.heap/1024)+' kB';$('#y_wr').textContent=(s.wifi_reconnects||0)+(s.wifi_reason?' (letzter Grund '+s.wifi_reason+')':'');$('#y_up').textContent=up(s.uptime);
+ $('#u_ota').textContent=s.ota?'ja':'nein';$('#u_warn').style.display=s.ota?'none':'';$('#u_btn').disabled=!s.ota||updBusy;$('#u_pwrow').style.display=s.upd_pw?'':'none';$('#z_state').textContent=s.web_pw?'gesetzt ✓':'keins – jeder im WLAN hat Zugriff';$('#z_off').style.display=s.web_pw?'':'none';$('#y_oled').textContent=s.oled?'1,3" SH1106':'0,96" SSD1306';$('#y_heap').textContent=Math.round(s.heap/1024)+' kB';$('#y_wr').textContent=(s.wifi_reconnects||0);$('#w_re').textContent=s.wifi_reason?s.wifi_reason_txt:'keiner';curFw=s.fw;updHint();$('#y_up').textContent=up(s.uptime);
  const H='http://'+s.host+'.local';$('#ex').textContent=[
  'curl "'+H+'/api/emotion?name=heartbeat&ms=5000"','curl "'+H+'/api/text?mode=static&text=Gr%C3%BC%C3%9Fe%20%E2%82%AC"',
  'curl "'+H+'/api/text?mode=loop&speed=8&text=Hallo"','curl "'+H+'/api/notify?text=Build%20fertig"','curl "'+H+'/api/dim?level=20"',
@@ -613,7 +629,7 @@ async function loadCfg(){try{const s=await (await fetch('/api/settings',{cache:'
  $('#alMax').value=s.alarm_max;$('#evQuiet').checked=!!s.ev_quiet;
  $('#fuelKey').value='';$('#fuelKey').placeholder=s.fuel_key_set?'gespeichert (…'+s.fuel_key_end+') – leer lassen = behalten':'z. B. 00000000-0000-0000-0000-000000000000';$('#fuelDelBtn').style.display=s.fuel_key_set?'':'none';
  ckInfo();spFill(s);cyFill(s);brV.textContent=s.bright+' %';qbV.textContent=s.quiet_bright+' %';skV.textContent=['','wenig','gering','mittel','hoch','sehr hoch'][s.shake_sens];$('#mqSpeed').value=s.mq_speed;spV.textContent=s.mq_speed;
- const known=TZ.some(t=>t[0]===s.tz);$('#tzsel').value=known?s.tz:'custom';$('#tz').style.display=known?'none':'';$('#wssid').value=s.ssid||'';
+ const known=TZ.some(t=>t[0]===s.tz);$('#tzsel').value=known?s.tz:'custom';$('#tz').style.display=known?'none':'';$('#wssid').value=s.ssid||'';$('#w2ssid').value=s.ssid2||'';$('#w2tx').value=s.tx_pow||0;$('#w2pass').placeholder=s.ssid2?'gespeichert – leer lassen = behalten':'';
  setDirty(false)}catch(e){toast('Einstellungen konnten nicht geladen werden',1)}}
 F.onsubmit=async e=>{e.preventDefault();const p=new URLSearchParams();
  for(const el of F.elements){if(!el.name)continue;p.append(el.name,el.type==='checkbox'?(el.checked?'1':'0'):el.value)}
@@ -627,22 +643,42 @@ async function findCity(){const q=$('#cityQ').value.trim(),box=$('#cityRes');if(
 $('#cityQ').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();findCity()}});
 
 // ---- Firmware-Update ----
-let updBusy=false;
+let updBusy=false,curFw='',newFw=null;
+// Die Suche läuft im Browser: Versionsnummer und Datei kommen direkt aus dem GitHub-Projekt.
+const REPO='https://raw.githubusercontent.com/smo0601-collab/BUDDY/main/';
+function vNum(v){return v.split('.').reduce((a,b)=>a*1000+(+b||0),0)}
+const esq=t=>t.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+async function updCheck(man){if(newFw&&!man)return;const m=$('#u_cmsg');if(man)m.textContent='Suche…';
+ try{const c=await (await fetch(REPO+'PCBuddy/config.h',{cache:'no-store'})).text(),v=(c.match(/FW_VERSION\s+"(\d+\.\d+\.\d+)"/)||[])[1];if(!v)throw 0;
+  let notes=[];try{const l=await (await fetch(REPO+'CHANGELOG.md',{cache:'no-store'})).text();const p=l.split('\n## v'+v+'\n')[1];if(p)notes=p.split('\n## ')[0].split(/\n- /).slice(1).map(x=>x.replace(/\s+/g,' ').replace(/[*`]/g,'').trim())}catch(e){}
+  newFw={v,notes};m.textContent='';updHint();if(man&&curFw&&vNum(v)<=vNum(curFw))m.textContent='v'+curFw+' ist aktuell ✓'}
+ catch(e){if(man)m.textContent='Keine Verbindung zu GitHub'}}
+let hintFor='';
+function updHint(){const b=$('#u_new'),n=newFw&&curFw&&vNum(newFw.v)>vNum(curFw)?newFw:null,k=n?n.v:'';if(k===hintFor)return;hintFor=k;
+ b.innerHTML=n?'<div class="newfw"><b>Version v'+n.v+' ist da</b>'+(n.notes.length?'<ul>'+n.notes.slice(0,8).map(x=>'<li>'+esq(x)+'</li>').join('')+'</ul>':'<br>')+'<button class="btn pri" type="button" onclick="updGit()">Jetzt installieren</button></div>':''}
+async function updGit(){if(!newFw||updBusy)return;if($('#u_btn').disabled){toast('Update per WLAN ist noch nicht möglich',1);return}
+ if(!confirm('v'+newFw.v+' laden und installieren? PCBuddy startet danach neu.'))return;updBusy=true;$('#u_btn').disabled=true;$('#u_msg').textContent='Lade v'+newFw.v+' von GitHub…';
+ try{const r=await fetch(REPO+'firmware/PCBuddy_update_v'+newFw.v+'.bin',{cache:'no-store'});if(!r.ok)throw Error('Datei nicht gefunden ('+r.status+')');
+  const buf=await r.arrayBuffer(),h=new Uint8Array(buf,0,16);if(buf.byteLength<500000||h[0]!==0xE9||h[12]!==5)throw Error('Datei ist unvollständig');
+  updSend(new Blob([buf],{type:'application/octet-stream'}),'PCBuddy_update_v'+newFw.v+'.bin',newFw.v)}
+ catch(e){updBusy=false;$('#u_btn').disabled=false;$('#u_msg').textContent='Fehler: '+(e.message||'Laden fehlgeschlagen');toast('Laden fehlgeschlagen',1)}}
 function doUpdate(){const f=$('#u_file').files[0];if(!f){toast('Bitte .bin-Datei wählen',1);return}
  if(!/\.bin$/i.test(f.name)){toast('Das ist keine .bin-Datei',1);return}
  if(/merged|bootloader|partitions/i.test(f.name)&&!confirm('Der Dateiname sieht nach einer Komplett-/Bootloader-Datei aus. Für das WLAN-Update wird die normale App-Datei gebraucht. Trotzdem versuchen?'))return;
  if(!confirm('Firmware "'+f.name+'" ('+Math.round(f.size/1024)+' kB) installieren? PCBuddy startet danach neu.'))return;
- const fd=new FormData();fd.append('firmware',f,f.name);
+ updSend(f,f.name,'')}
+function updSend(f,name,want){const fd=new FormData();fd.append('firmware',f,name);
  const x=new XMLHttpRequest();updBusy=true;$('#u_btn').disabled=true;$('#u_msg').textContent='Übertrage…';
  x.open('POST','/api/update?size='+f.size+'&pw='+encodeURIComponent($('#u_pw').value||''));
  x.upload.onprogress=e=>{if(e.lengthComputable){const p=Math.round(e.loaded*100/e.total);$('#u_bar').style.width=p+'%';$('#u_msg').textContent='Übertrage… '+p+' %'}};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(e){}
-  if(x.status===200&&j.ok){$('#u_bar').style.width='100%';$('#u_msg').textContent='Installiert – PCBuddy startet neu…';waitReboot()}
+  if(x.status===200&&j.ok){$('#u_bar').style.width='100%';$('#u_msg').textContent='Installiert – PCBuddy startet neu…';waitReboot(want)}
   else{updBusy=false;$('#u_btn').disabled=false;$('#u_bar').style.width='0';$('#u_msg').textContent='Fehler: '+(j.err||x.status);toast('Update fehlgeschlagen',1)}};
  x.onerror=()=>{updBusy=false;$('#u_btn').disabled=false;$('#u_msg').textContent='Verbindung abgebrochen';toast('Verbindung abgebrochen',1)};
  x.send(fd)}
-async function waitReboot(){const t0=Date.now();await new Promise(r=>setTimeout(r,5000));
+async function waitReboot(want){const t0=Date.now();await new Promise(r=>setTimeout(r,5000));
  while(Date.now()-t0<60000){try{const s=await (await fetch('/api/status',{cache:'no-store'})).json();updBusy=false;
+  if(want&&s.fw!==want){$('#u_msg').textContent='Nicht übernommen – PCBuddy läuft wieder mit v'+s.fw+' (siehe Fehlerprotokoll)';toast('Update nicht übernommen',1);$('#u_bar').style.width='0';poll();return}
   $('#u_msg').textContent='Fertig – läuft jetzt mit v'+s.fw;toast('Update erfolgreich: v'+s.fw);$('#u_bar').style.width='0';poll();return}catch(e){}
   await new Promise(r=>setTimeout(r,1500))}
  updBusy=false;$('#u_msg').textContent='PCBuddy antwortet noch nicht – Seite neu laden'}
@@ -655,7 +691,25 @@ async function setWebPw(off){const a=$('#z_pw').value,b=$('#z_pw2').value;
 async function setUpdPw(){const v=$('#u_newpw').value;if(!confirm(v?'Update-Passwort setzen?':'Update-Passwort entfernen?'))return;
  try{const j=await (await fetch('/api/settings',{method:'POST',body:new URLSearchParams({upd_pw:v})})).json();toast(j.ok?(v?'Passwort gesetzt':'Passwort entfernt'):'Fehler',!j.ok);$('#u_newpw').value='';poll()}catch(e){toast('Fehler',1)}}
 
+// ---- Sicherung ----
+async function bkSave(){const sec=$('#bkSec').checked;if(sec&&!confirm('Die Datei enthält dann deine Passwörter im Klartext-Format. Trotzdem?'))return;
+ try{const r=await fetch('/api/backup'+(sec?'?secrets=1':''),{cache:'no-store'});if(!r.ok)throw 0;const a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());
+  a.download='pcbuddy-sicherung-'+new Date().toISOString().slice(0,10)+'.txt';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),5000);toast('Sicherung erstellt')}catch(e){toast('Sicherung fehlgeschlagen',1)}}
+async function bkLoad(){const f=$('#bkFile').files[0];if(!f){toast('Bitte Sicherungsdatei wählen',1);return}if(f.size>40000){toast('Das ist keine PCBuddy-Sicherung',1);return}
+ if(!confirm('Sicherung einspielen? Die jetzigen Einstellungen, Wecker und Termine werden ersetzt, danach startet PCBuddy neu.'))return;
+ try{const j=await (await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'text/plain'},body:await f.text()})).json();
+  if(!j.ok){toast(j.err||'Fehler',1);return}toast('Eingespielt – Neustart…');setTimeout(()=>location.reload(),9000)}catch(e){toast('Fehler beim Einspielen',1)}}
+
 // ---- WLAN ----
+async function wfStats(){try{const s=await (await fetch('/api/wifi/stats',{cache:'no-store'})).json();
+ $('#w_ch').textContent=s.channel||'–';$('#w_bs').textContent=s.bssid||'–';const h=s.hist||[],b=$('#rssiBox');
+ if(h.length<2){b.innerHTML='<p class="hint">Der Signalverlauf erscheint nach etwa 30 Minuten Laufzeit.</p>';return}
+ const W=300,H=104,x=i=>28+i*(W-30)/95,y=v=>6+(-40-Math.max(-95,Math.min(-40,v)))*(H-20)/55,o=96-h.length;let g='';
+ [-50,-70,-90].forEach(v=>g+='<line x1="28" x2="'+W+'" y1="'+y(v)+'" y2="'+y(v)+'" stroke="var(--line)"/><text x="0" y="'+(y(v)+3)+'" font-size="9" fill="var(--mut)">'+v+'</text>');
+ let d='',pen=0;h.forEach((v,i)=>{if(!v){pen=0;g+='<rect x="'+(x(o+i)-2)+'" y="6" width="4" height="'+(H-20)+'" fill="#ef6461" opacity=".35"/>';return}d+=(pen?'L':'M')+x(o+i).toFixed(1)+' '+y(v).toFixed(1);pen=1});
+ const ok=h.filter(v=>v),avg=ok.length?Math.round(ok.reduce((a,c)=>a+c,0)/ok.length):0,min=ok.length?Math.min(...ok):0;
+ b.innerHTML='<svg class="rssi" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Signalverlauf">'+g+'<path d="'+d+'" fill="none" stroke="var(--acc)" stroke-width="2" stroke-linejoin="round"/><text x="28" y="'+(H-1)+'" font-size="9" fill="var(--mut)">vor 24 h</text><text x="'+W+'" y="'+(H-1)+'" text-anchor="end" font-size="9" fill="var(--mut)">jetzt</text></svg><p class="hint" style="margin-top:4px">'+(ok.length?'Mittel '+avg+' dBm, schwächster Wert '+min+' dBm. '+(avg>-67?'Guter Empfang.':avg>-76?'Mäßiger Empfang.':'Schwacher Empfang – näher an den Router oder einen Repeater stellen.'):'')+(ok.length<h.length?' Rot = ohne Verbindung.':'')+'</p>'}catch(e){}}
+$('#wf2').onsubmit=async e=>{e.preventDefault();try{const j=await (await fetch('/api/wifi2',{method:'POST',body:new URLSearchParams(new FormData($('#wf2')))})).json();toast(j.ok?'Gespeichert':(j.err||'Fehler'),!j.ok);if(j.ok){$('#w2pass').value='';loadCfg()}}catch(e){toast('Fehler',1)}};
 function bars(r){return r>-55?'▂▄▆█':r>-67?'▂▄▆':r>-78?'▂▄':'▂'}
 async function scan(){const b=$('#scanBtn');b.disabled=true;$('#scanInfo').textContent='Suche…';
  try{for(let i=0;i<25;i++){const j=await (await fetch('/api/scan')).json();
@@ -674,4 +728,6 @@ async function sensor(){if(curTab()!=='disp'||document.hidden)return;try{const s
 setInterval(sensor,300);
 showTab(curTab());window.addEventListener('hashchange',()=>showTab(curTab()));
 loadCfg();poll();setInterval(poll,3000);
+// höchstens alle 12 h im Hintergrund nach einer neuen Version schauen
+try{const t=+localStorage.pcbUpd||0;if(Date.now()-t>432e5){updCheck(0).then(()=>{if(newFw)localStorage.pcbUpd=Date.now();if(newFw&&curFw&&vNum(newFw.v)>vNum(curFw))toast('Neue Version v'+newFw.v+' – siehe System')})}}catch(e){}
 </script></body></html>)HTML";

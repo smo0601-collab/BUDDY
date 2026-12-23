@@ -2,6 +2,24 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.15.0
+
+- **Behoben: Hänger nach abgebrochenem Update.** Brach ein WLAN-Update mittendrin ab, blieb PCBuddy im Update-Modus stehen:
+  Touch, Wecker und WLAN-Wächter waren aus, bis der Strom gezogen wurde. Jetzt kehrt er sofort zum Normalbetrieb zurück.
+- **Update per Klick:** Das Dashboard zeigt neue Versionen mit den Änderungen an und installiert sie direkt.
+- **Absicherung für Updates:** Läuft eine neue Version nicht 45 Sekunden stabil, startet automatisch wieder die alte.
+- **Neu: Info-Folie Vorhersage** für heute, morgen und übermorgen mit Regenwahrscheinlichkeit.
+- **Sicherung:** Einstellungen, Wecker, Termine und Sprüche als Datei speichern und wieder einspielen.
+- **WLAN:** nimmt bei Mesh und Repeatern den stärksten Zugangspunkt, auf Wunsch ein Ersatz-WLAN, einstellbare Sendeleistung,
+  Signalverlauf über 24 Stunden. Abbruchgründe stehen im Klartext mit Signalstärke im Protokoll.
+- **Wecker geschützt:** Kein Neustart wegen fehlendem WLAN mehr, wenn ein Wecker klingelt, schlummert oder in 10 Minuten
+  fällig ist. Bei langem Ausfall werden diese Neustarts seltener, und nachts startet PCBuddy leise und dunkel.
+- **Watchdog:** Hängt das Programm länger als 30 Sekunden, startet PCBuddy neu, statt eingefroren stehen zu bleiben.
+- **Sicherheit:** Fremde Webseiten können keine Einstellungen mehr lesen, ändern oder löschen. `/api/reset` und
+  `/api/portal` gehen nur noch per POST.
+- Kleinere Korrekturen: veraltetes Wetter wird gekennzeichnet, Sprit-Schlüssel wird zwischen den Aufgaben sicher übergeben,
+  WLAN-Daten werden erst nach vollständiger Prüfung übernommen.
+
 ## v1.14.1
 
 - **Spritpreise nur noch bei Anzeige abrufen:** Abgerufen wird nur, solange die Folie „Spritpreise“ auf dem Display

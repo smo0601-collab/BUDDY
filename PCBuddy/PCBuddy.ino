@@ -34,6 +34,9 @@
 #include <Update.h>
 #include <ArduinoOTA.h>
 #include <esp_ota_ops.h>
+#include <esp_task_wdt.h>
+#include <esp_rom_crc.h>
+#include <nvs.h>
 #include "web_ui.h"
 #include "sprueche.h"
 
@@ -42,6 +45,8 @@
 // =====================================================================
 struct Settings {
   String ssid, pass, host, tz, city;
+  String ssid2, pass2;               // Ersatz-WLAN (leer = keins)
+  uint8_t txPow = 0;                 // Sendeleistung: 0 = 8,5 dBm (Standard), 1 = 13 dBm, 2 = 19,5 dBm
   String updPw;                      // optionales Passwort für Updates per WLAN
   String webPw;                      // Dashboard-Passwort für Benutzer "admin" (leer = kein Login)
   uint8_t oled = 0;          // 0 = 0,96" SSD1306, 1 = 1,3" SH1106
@@ -55,6 +60,7 @@ struct Settings {
   bool     quietMute = true, quietNoVibe = true;
   uint8_t  quietDisp = 1;            // 0 Gesicht gedimmt, 1 schlafendes Gesicht, 2 Pac-Man-Uhr, 3 Display aus
   float   lat = DEFAULT_LAT, lon = DEFAULT_LON;
+  bool slForecast = true;            // Info-Folie "Vorhersage" (3 Tage)
   bool slWeather = true, slClock = true, slWifi = true, slIp = true, slFw = true;
   bool lockInfo = false;
   uint8_t infoAuto = 0;              // Info-Folien nach so vielen Minuten schließen (0 = nie)
@@ -78,12 +84,12 @@ struct Settings {
   bool    spOn = false;
   uint16_t spFrom = 7 * 60, spTo = 20 * 60;   // Zeitfenster (Minuten ab 0:00)
   uint8_t spEvery = 60;              // alle … Minuten wiederholen (0 = einmal am Tag)
-  uint8_t spMode = 0;
+  uint8_t spMode = 0;                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
   bool    slSpruch = true;           // Info-Folie "Spruch des Tages" (nur wenn Spruch an)
   // Spritpreise (Tankerkönig / MTS-K)
   String  fuelKey;                   // persönlicher API-Schlüssel (leer = aus)
   float   fuelRad = 5;               // Umkreis in km (1–25)
-  bool    slFuel = true;             // Info-Folie "Spritpreise" (nur mit Schlüssel)                // Auswahl: 0 passend zum Datum, 1 zufällig je Tag, 2 zufällig bei jeder Anzeige
+  bool    slFuel = true;             // Info-Folie "Spritpreise" (nur mit Schlüssel)
   String  spList;                    // eigene Sprüche, einer pro Zeile ("24.12. Text" = nur an dem Tag)
 };
 
@@ -103,7 +109,7 @@ const char* const EMO_NAMES[E_COUNT] = {
   "heartbeat", "surprised", "dizzy", "laugh", "star", "confused", "uh"
 };
 
-enum Slide : uint8_t { S_WEATHER, S_FUEL, S_CLOCK, S_EVENTS, S_SPRUCH, S_WIFI, S_IP, S_FW, S_COUNT };
+enum Slide : uint8_t { S_WEATHER, S_FORECAST, S_FUEL, S_CLOCK, S_EVENTS, S_SPRUCH, S_WIFI, S_IP, S_FW, S_COUNT };
 
 struct Particle { float x, y, vx, vy; int16_t life; uint8_t type; }; // 0 Herz, 1 z, 2 Funkeln
 struct Note { uint16_t f, ms; };
@@ -212,6 +218,10 @@ volatile bool  wxValid = false, wxForce = true;
 volatile float wxTemp = 0, wxWind = 0;
 volatile int   wxCode = -1, wxHum = -1;
 volatile uint32_t wxLast = 0;
+volatile uint32_t wxOkAt = 0;                // letzter erfolgreicher Abruf
+struct WxDay { int16_t code; float mx, mn; int16_t rain; };
+WxDay wxDay[3];                              // heute, morgen, übermorgen
+volatile bool wxDaysOk = false;
 
 // ---- Touch ----
 bool     tState = false, longFired = false, setupFired = false;
@@ -493,8 +503,44 @@ void logBoot() {
   if (bad) errSave();                                   // sofort sichern – falls gleich wieder etwas passiert
 }
 
-// Neustart mit vorher gesichertem Fehlerprotokoll
+// ---- Update-Absicherung ----
+// Eine neue Firmware gilt erst als gut, wenn sie OTA_CONFIRM_MS lang läuft. Stürzt sie vorher ab oder hängt,
+// startet der Bootloader beim nächsten Start automatisch wieder die vorherige Version.
+#define OTA_CONFIRM_MS 45000UL
+extern "C" bool verifyRollbackLater() { return true; }   // Arduino-Kern soll nicht schon beim Start bestätigen
+bool otaConfirmed = false;
+
+void updMark(const char* part) {                         // Ziel-Bereich merken, um eine Rücknahme zu erkennen
+  Preferences p; if (p.begin("pcberr", false)) { if (part && *part) p.putString("upd", part); else p.remove("upd"); p.end(); }
+}
+void otaConfirm() {
+  if (otaConfirmed) return;
+  otaConfirmed = true;
+  esp_ota_img_states_t st;
+  if (esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+    esp_ota_mark_app_valid_cancel_rollback();
+    updMark("");
+    plog("[Update] v" FW_VERSION " läuft stabil - bestätigt");
+  }
+}
+void otaBootCheck() {                                    // beim Start: wurde das letzte Update zurückgenommen?
+  Preferences p; if (!p.begin("pcberr", false)) return;
+  String want = p.getString("upd", "");
+  p.end();
+  if (!want.length()) return;
+  const esp_partition_t* run = esp_ota_get_running_partition();
+  if (run && want == run->label) {
+    esp_ota_img_states_t st;
+    if (esp_ota_get_state_partition(run, &st) != ESP_OK || st != ESP_OTA_IMG_PENDING_VERIFY) updMark("");
+    return;
+  }
+  updMark("");
+  perr("[Update] neue Firmware lief nicht stabil - zurück auf v" FW_VERSION);
+}
+
+// Neustart mit vorher gesichertem Fehlerprotokoll (gewollt, zählt also nicht als Absturz der neuen Firmware)
 void safeRestart() {
+  otaConfirm();
   if (errDirty) errSave();
   delay(20);
   ESP.restart();
@@ -504,6 +550,7 @@ void safeRestart() {
 void logLoop() {
   static uint32_t lastCtx = 0, lastHeap = 0;
   static bool heapWarned = false, timesFixed = false;
+  if (!otaConfirmed && millis() > OTA_CONFIRM_MS) otaConfirm();
   if (since(lastCtx) >= 1000) {
     lastCtx = millis();
     crashCtx.up = millis(); crashCtx.mode = (uint8_t)mode;
@@ -593,6 +640,10 @@ void loadSettings() {
   prefs.begin("pcbuddy", false);
   cfg.ssid        = prefs.getString("ssid", "");
   cfg.pass        = prefs.getString("pass", "");
+  cfg.ssid2       = prefs.getString("ssid2", "");
+  cfg.pass2       = prefs.getString("pass2", "");
+  cfg.txPow       = min<uint8_t>(prefs.getUChar("txPow", 0), 2);
+  cfg.slForecast  = prefs.getBool("slFc", true);
   cfg.host        = sanitizeHost(prefs.getString("host", DEFAULT_HOST));
   cfg.tz          = prefs.getString("tz", DEFAULT_TZ);
   cfg.city        = prefs.getString("city", DEFAULT_CITY);
@@ -610,6 +661,7 @@ void loadSettings() {
   cfg.quietDisp   = min<uint8_t>(prefs.getUChar("qDisp", 1), 3);
   cfg.lat         = prefs.getFloat("lat", DEFAULT_LAT);
   cfg.lon         = prefs.getFloat("lon", DEFAULT_LON);
+  if (!(cfg.lat >= -90 && cfg.lat <= 90) || !(cfg.lon >= -180 && cfg.lon <= 180)) { cfg.lat = DEFAULT_LAT; cfg.lon = DEFAULT_LON; }
   cfg.slWeather   = prefs.getBool("slWx", true);
   cfg.slClock     = prefs.getBool("slClk", true);
   cfg.slWifi      = prefs.getBool("slWifi", true);
@@ -649,6 +701,10 @@ void saveSettings() {
   prefs.begin("pcbuddy", false);
   prefs.putString("ssid", cfg.ssid);
   prefs.putString("pass", cfg.pass);
+  prefs.putString("ssid2", cfg.ssid2);
+  prefs.putString("pass2", cfg.pass2);
+  prefs.putUChar("txPow", cfg.txPow);
+  prefs.putBool("slFc", cfg.slForecast);
   prefs.putString("host", cfg.host);
   prefs.putString("tz", cfg.tz);
   prefs.putString("city", cfg.city);
@@ -1478,20 +1534,49 @@ float jnum(const String& s, const char* key) {
   return s.substring(p + k.length(), p + k.length() + 12).toFloat();
 }
 
+portMUX_TYPE wxMux = portMUX_INITIALIZER_UNLOCKED;
+// n-ten Wert aus "key":[a,b,c] lesen (null/fehlt -> NAN)
+float wxArr(const char* js, const char* key, int n) {
+  char k[48]; snprintf(k, sizeof(k), "\"%s\":[", key);
+  const char* p = strstr(js, k);
+  if (!p) return NAN;
+  p += strlen(k);
+  for (; n > 0; n--) { while (*p && *p != ',' && *p != ']') p++; if (*p != ',') return NAN; p++; }
+  while (*p == ' ') p++;
+  if (*p != '-' && (*p < '0' || *p > '9')) return NAN;
+  return strtof(p, nullptr);
+}
+bool wxParseDaily(const char* js, WxDay* out) {
+  const char* dy = strstr(js, "\"daily\":{");
+  if (!dy) return false;
+  for (int i = 0; i < 3; i++) {
+    float c = wxArr(dy, "weather_code", i), a = wxArr(dy, "temperature_2m_max", i), b = wxArr(dy, "temperature_2m_min", i);
+    float rp = wxArr(dy, "precipitation_probability_max", i);
+    if (isnan(c) || isnan(a) || isnan(b)) return false;
+    out[i].code = (int16_t)c; out[i].mx = a; out[i].mn = b;
+    out[i].rain = isnan(rp) ? -1 : (int16_t)constrain(rp, 0.0f, 100.0f);
+  }
+  return true;
+}
+
 void fetchWeather() {
   WiFiClientSecure cl;
   cl.setInsecure();
+  cl.setHandshakeTimeout(15);
   HTTPClient http;
   http.setTimeout(9000);
-  char url[220];
+  char url[340];
   snprintf(url, sizeof(url),
            "https://api.open-meteo.com/v1/forecast?latitude=%.4f&longitude=%.4f"
-           "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m&timezone=auto",
+           "&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m"
+           "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=3&timezone=auto",
            cfg.lat, cfg.lon);
   if (!http.begin(cl, url)) return;
   int code = http.GET();
   if (code == 200) {
     String b = http.getString();
+    WxDay dn[3];
+    if (wxParseDaily(b.c_str(), dn)) { portENTER_CRITICAL(&wxMux); memcpy(wxDay, dn, sizeof(wxDay)); wxDaysOk = true; portEXIT_CRITICAL(&wxMux); }
     int p = b.indexOf("\"current\":{");
     if (p >= 0) {
       String c = b.substring(p);
@@ -1502,6 +1587,7 @@ void fetchWeather() {
         wxCode = (int)jnum(c, "weather_code");
         wxWind = jnum(c, "wind_speed_10m");
         wxValid = true;
+        wxOkAt = millis();
         Serial.printf("[Wetter] %.1f C, Code %d\n", t, wxCode);   // nur seriell (alle 15 min)
       }
     }
@@ -1531,6 +1617,12 @@ uint32_t fuelNextGap = 900000;               // Abstand bei dauerhaft angezeigte
 #define FUEL_RETRY_MS   120000UL             // nach Fehler
 #define FUEL_STAY_MS    900000UL             // dauerhaft angezeigt: alle 15 min ...
 #define FUEL_JITTER_MS  120000UL             // ... + 0–120 s Zufall
+
+char fuelKeyC[68] = "";                      // Kopie des Schlüssels für den Hintergrund-Task (String wäre nicht sicher)
+void fuelKeySync() {
+  char k[68]; strlcpy(k, cfg.fuelKey.c_str(), sizeof(k));
+  portENTER_CRITICAL(&fuelMux); memcpy(fuelKeyC, k, sizeof(fuelKeyC)); portEXIT_CRITICAL(&fuelMux);
+}
 
 void fuelReset() { portENTER_CRITICAL(&fuelMux); memset(&fuel, 0, sizeof(fuel)); portEXIT_CRITICAL(&fuelMux); fuelLast = 0; }
 
@@ -1645,14 +1737,17 @@ class FuelParser : public Stream {
 };
 
 void fetchFuel() {
-  if (!cfg.fuelKey.length()) return;
+  char key[68];
+  portENTER_CRITICAL(&fuelMux); memcpy(key, fuelKeyC, sizeof(key)); portEXIT_CRITICAL(&fuelMux);
+  if (!key[0]) return;
   WiFiClientSecure cl;
   cl.setInsecure();
+  cl.setHandshakeTimeout(15);
   HTTPClient http;
   http.setTimeout(12000);
   char url[260];
   snprintf(url, sizeof(url), "https://creativecommons.tankerkoenig.de/json/list.php?lat=%.4f&lng=%.4f&rad=%.0f&sort=dist&type=all&apikey=%s",
-           cfg.lat, cfg.lon, cfg.fuelRad, cfg.fuelKey.c_str());
+           cfg.lat, cfg.lon, cfg.fuelRad, key);
   FuelParser* fp = new FuelParser();                    // ~1 KB, nicht auf den Task-Stack
   if (!fp) return;
   if (!http.begin(cl, url)) { delete fp; return; }
@@ -1698,7 +1793,7 @@ bool fuelDue(uint32_t now, bool force, bool vis, bool valid, uint32_t last, uint
 
 void fuelTick(uint32_t now) {
   static bool wasVis = false;
-  if (!cfg.fuelKey.length() || !cfg.slFuel) { wasVis = false; return; }
+  if (!fuelKeyC[0] || !cfg.slFuel) { wasVis = false; return; }
   bool vis = fuelVisible;
   if (vis && !wasVis) {
     // neu erschienen: sind die Preise älter als 5 min, gleich abrufen, sonst 15 min nach dem letzten Abruf
@@ -2776,6 +2871,7 @@ void clockDemo() {
 void buildSlides() {
   slideCount = 0;
   if (cfg.slWeather) slides[slideCount++] = S_WEATHER;
+  if (cfg.slForecast) slides[slideCount++] = S_FORECAST;
   if (cfg.slFuel && cfg.fuelKey.length()) slides[slideCount++] = S_FUEL;
   if (cfg.slClock)   slides[slideCount++] = S_CLOCK;
   if (cfg.slEvents)  slides[slideCount++] = S_EVENTS;
@@ -2795,6 +2891,55 @@ void enterInfo() {
   mode = M_INFO;
   quietScreen = false;
   touchActivity();
+}
+
+// kleines Wettersymbol, 20x15 px
+void drawWxMini(int c, int x, int y) {
+  if (c == 0) {
+    d->drawDisc(x + 10, y + 7, 3);
+    for (int i = 0; i < 8; i++) { float a = i * PI / 4; d->drawLine(x + 10 + lroundf(cosf(a) * 5), y + 7 + lroundf(sinf(a) * 5), x + 10 + lroundf(cosf(a) * 7), y + 7 + lroundf(sinf(a) * 7)); }
+    return;
+  }
+  if (c == 45 || c == 48) { for (int i = 0; i < 4; i++) d->drawHLine(x + 2 + (i % 2) * 2, y + 2 + i * 3, 14); return; }
+  bool sun = c <= 2;
+  int cy = c <= 3 ? y + 2 : y;
+  if (sun) { d->drawDisc(x + 15, y + 3, 4); d->drawPixel(x + 15, y - 3); d->drawPixel(x + 21, y + 3); d->drawPixel(x + 20, y - 2); d->drawPixel(x + 10, y - 2); }
+  if (sun) { d->setDrawColor(0); cy = y + 4; d->drawDisc(x + 5, cy + 6, 4); d->drawDisc(x + 10, cy + 4, 5); d->drawDisc(x + 14, cy + 6, 4); d->setDrawColor(1); }
+  d->drawDisc(x + 5, cy + 6, 3); d->drawDisc(x + 10, cy + 4, 4); d->drawDisc(x + 14, cy + 6, 3); d->drawBox(x + 5, cy + 6, 10, 4);
+  if (c <= 3) return;
+  if ((c >= 71 && c <= 77) || c == 85 || c == 86) { for (int i = 0; i < 4; i++) d->drawBox(x + 3 + i * 4, y + 11 + (i % 2) * 2, 2, 2); }
+  else if (c >= 95) { d->drawLine(x + 11, y + 10, x + 9, y + 12); d->drawHLine(x + 9, y + 12, 4); d->drawLine(x + 12, y + 12, x + 10, y + 14); }
+  else for (int i = 0; i < 4; i++) d->drawLine(x + 5 + i * 4, y + 11, x + 3 + i * 4, y + 14);
+}
+
+void drawForecastBody(const WxDay* dy, int wday) {
+  static const char* const WD[7] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};
+  char b[24];
+  for (int i = 0; i < 3; i++) {
+    int cx = 21 + i * 43;
+    auto mid = [&](const char* t, int y) { d->drawUTF8(cx - d->getUTF8Width(t) / 2, y, t); };
+    d->setFont(u8g2_font_helvR08_tf);
+    mid(i == 0 ? "Heute" : i == 1 ? "Morgen" : wday >= 0 ? WD[(wday + 2) % 7] : "+2 Tage", 21);
+    drawWxMini(dy[i].code, cx - 10, 25);
+    d->setFont(u8g2_font_helvB08_tf);
+    snprintf(b, sizeof(b), "%ld/%ld°", lroundf(dy[i].mx), lroundf(dy[i].mn));
+    mid(b, 50);
+    if (dy[i].rain >= 0) { d->setFont(u8g2_font_5x7_tf); snprintf(b, sizeof(b), "%d%%", dy[i].rain); mid(b, 58); }
+    if (i) for (int y = 14; y < 58; y += 3) d->drawPixel(cx - 22, y);
+  }
+}
+
+void drawForecastSlide() {
+  if (!wxDaysOk) {
+    d->setFont(u8g2_font_helvR10_tf);
+    drawCentered(wifiOk() ? "Lade Wetter..." : "Kein WLAN", 40);
+    return;
+  }
+  WxDay dy[3];
+  portENTER_CRITICAL(&wxMux); memcpy(dy, wxDay, sizeof(dy)); portEXIT_CRITICAL(&wxMux);
+  int wd = -1;
+  if (timeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); wd = tm.tm_wday; }
+  drawForecastBody(dy, wd);
 }
 
 void slideHeader(const char* title) {
@@ -2830,7 +2975,9 @@ void drawInfo(uint32_t now) {
       snprintf(b, sizeof(b), "%.0f°", (float)wxTemp);
       d->drawUTF8(50, 42, b);
       d->setFont(u8g2_font_helvR08_tf);
-      d->drawUTF8(50, 55, wxText(wxCode));
+      if (since(wxOkAt) > 7200000UL) snprintf(b, sizeof(b), "vor %lu h", (unsigned long)(since(wxOkAt) / 3600000UL));   // veraltet
+      else snprintf(b, sizeof(b), "%s", wxText(wxCode));
+      d->drawUTF8(50, 55, b);
       snprintf(b, sizeof(b), "%d%%", (int)wxHum);
       d->drawStr(128 - d->getStrWidth(b), 55, b);
       break;
@@ -2841,6 +2988,10 @@ void drawInfo(uint32_t now) {
     case S_EVENTS:
       slideHeader("Wecker & Termine");
       drawPlanSlide();
+      break;
+    case S_FORECAST:
+      slideHeader("Vorhersage");
+      drawForecastSlide();
       break;
     case S_FUEL:
       drawFuelSlide();
@@ -4052,6 +4203,24 @@ bool authOk() {                                // false = Anmeldung angefordert 
   server.requestAuthentication(BASIC_AUTH, DEVICE_NAME, "{\"ok\":false,\"err\":\"Anmeldung erforderlich\"}");
   return false;
 }
+// Kommt der Aufruf aus einer fremden Webseite? (Browser schicken dann einen anderen "Origin" mit; Skripte gar keinen)
+bool foreignOrigin() {
+  if (!server.hasHeader("Origin")) return false;
+  String o = server.header("Origin");
+  if (!o.length()) return false;
+  int p = o.indexOf("://");
+  return p < 0 || !o.substring(p + 3).equalsIgnoreCase(server.hostHeader());
+}
+bool ownOk() {
+  if (!foreignOrigin()) return true;
+  pwarn("[Zugang] fremde Webseite abgewiesen (%s)", server.uri().c_str());
+  sendJson("{\"ok\":false,\"err\":\"Nur aus dem PCBuddy-Dashboard erlaubt\"}", 403);
+  return false;
+}
+// wie webOn, aber für Heikles: nicht aus fremden Webseiten heraus aufrufbar
+void webOwn(const char* uri, HTTPMethod m, WebServer::THandlerFunction fn) {
+  server.on(uri, m, [fn]() { if (authOk() && ownOk()) fn(); });
+}
 void webOn(const char* uri, WebServer::THandlerFunction fn) {
   server.on(uri, [fn]() { if (authOk()) fn(); });
 }
@@ -4064,14 +4233,35 @@ void webOn(const char* uri, HTTPMethod m, WebServer::THandlerFunction fn, WebSer
 
 bool updPwOk() { return !cfg.updPw.length() || server.arg("pw") == cfg.updPw; }
 
+// Nach einem fehlgeschlagenen Update zurück zum Normalbetrieb – sonst blieben Touch, Wecker und WLAN-Wächter aus
+uint32_t updAlive = 0;
+String   updTarget;
+void updLeave() {
+  if (mode != M_UPDATE) return;
+  perr("[Update] fehlgeschlagen: %s", updErr.length() ? updErr.c_str() : "unbekannt");
+  showMsg("Update fehlgeschlagen", updErr, "", 5000);
+}
+void updGuard() {                                         // loop() läuft während der Übertragung nicht: 20 s ohne Daten = hängt
+  if (mode != M_UPDATE || restartAt || since(updAlive) < 20000) return;
+  if (updOk) { restartAt = millis() + 500; return; }      // fertig, nur die Antwort ging verloren
+  Update.abort();
+  if (!updErr.length()) updErr = "keine Daten mehr";
+  updLeave();
+}
+
+bool foreignOrigin();
 void handleUpdateUpload() {
   HTTPUpload& up = server.upload();
   if (up.status == UPLOAD_FILE_START) {
     updErr = ""; updOk = false; updPct = 0; updDone = 0;
     updSize = server.hasArg("size") ? server.arg("size").toInt() : 0;
-    mode = M_UPDATE; quietScreen = false;
+    updAlive = millis();
+    if (foreignOrigin()) { updErr = "Aufruf von fremder Webseite"; return; }      // Anzeige bleibt, wie sie ist
     if (!webAuthed()) { updErr = "Nicht angemeldet"; return; }
     if (!updPwOk()) { updErr = "Falsches Passwort"; return; }
+    if (ringing()) stopRing(false, true);
+    mode = M_UPDATE; quietScreen = false;
+    { const esp_partition_t* t = esp_ota_get_next_update_partition(nullptr); updTarget = t ? t->label : ""; }
     if (!otaPossible()) { updErr = "Kein Update-Bereich: einmal per USB mit 'Minimal SPIFFS (1.9MB APP with OTA/128KB SPIFFS)' flashen"; return; }
     plog("[Update] Start: %s (%lu Bytes)\n", up.filename.c_str(), (unsigned long)updSize);
     if (!Update.begin(updSize ? updSize : UPDATE_SIZE_UNKNOWN, U_FLASH)) {
@@ -4081,6 +4271,7 @@ void handleUpdateUpload() {
     }
     updateScreenNow();
   } else if (up.status == UPLOAD_FILE_WRITE) {
+    updAlive = millis(); feedLoopWDT();
     if (updErr.length()) return;
     if (updDone == 0) {                                   // Erste Bytes prüfen: ESP32-C3-App-Image?
       const uint8_t* b = up.buf;
@@ -4096,14 +4287,14 @@ void handleUpdateUpload() {
     if (pct != updPct) { updPct = pct; updateScreenNow(); }
   } else if (up.status == UPLOAD_FILE_END) {
     if (!updErr.length()) {
-      if (Update.end(true)) { updOk = true; updPct = 100; plog("[Update] OK, %lu Bytes\n", (unsigned long)updDone); }
+      if (Update.end(true)) { updOk = true; updPct = 100; updMark(updTarget.c_str()); plog("[Update] OK, %lu Bytes\n", (unsigned long)updDone); }
       else updErr = Update.errorString();
     }
-    updateScreenNow();
+    if (mode == M_UPDATE) updateScreenNow();
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     Update.abort();
-    updErr = "abgebrochen";
-    updateScreenNow();
+    updErr = "Übertragung abgebrochen";
+    updLeave();                                           // hier folgt kein handleUpdateDone mehr
   }
 }
 
@@ -4113,8 +4304,8 @@ void handleUpdateDone() {
     restartAt = millis() + 1500;
   } else {
     sendJson("{\"ok\":false,\"err\":\"" + jsonEsc(updErr.length() ? updErr : String("unbekannter Fehler")) + "\"}", 400);
-    showMsg("Update fehlgeschlagen", updErr, "", 5000);
-    perr("[Update] fehlgeschlagen: %s", updErr.length() ? updErr.c_str() : "unbekannt");
+    if (mode == M_UPDATE) updLeave();
+    else pwarn("[Update] abgelehnt: %s", updErr.length() ? updErr.c_str() : "unbekannt");
   }
 }
 
@@ -4123,12 +4314,13 @@ void startArduinoOta() {
   ArduinoOTA.setHostname(cfg.host.c_str());
   ArduinoOTA.setMdnsEnabled(false);                       // mDNS machen wir selbst (s. startMdns)
   if (otaPw().length()) ArduinoOTA.setPassword(otaPw().c_str());
-  ArduinoOTA.onStart([]() { mode = M_UPDATE; updErr = ""; updOk = false; updPct = 0; updateScreenNow(); });
+  ArduinoOTA.onStart([]() { updAlive = millis(); { const esp_partition_t* t = esp_ota_get_next_update_partition(nullptr); updTarget = t ? t->label : ""; } mode = M_UPDATE; updErr = ""; updOk = false; updPct = 0; updateScreenNow(); });
   ArduinoOTA.onProgress([](unsigned int p, unsigned int t) {
+    updAlive = millis(); feedLoopWDT();
     uint8_t pct = t ? p * 100ULL / t : 0;
     if (pct != updPct) { updPct = pct; updateScreenNow(); }
   });
-  ArduinoOTA.onEnd([]() { updOk = true; updPct = 100; updateScreenNow(); });
+  ArduinoOTA.onEnd([]() { updMark(updTarget.c_str()); updOk = true; updPct = 100; updateScreenNow(); });
   ArduinoOTA.onError([](ota_error_t e) { updErr = "OTA-Fehler " + String((int)e); perr("[Update] Arduino-OTA-Fehler %d", (int)e); updateScreenNow(); restartAt = millis() + 4000; });
   ArduinoOTA.begin();
   otaStarted = true;
@@ -4165,13 +4357,15 @@ void startPortal() {
   vibrate(150);
 }
 
+void wifiPrepare();
+void wifiBegin();
 void stopPortal() {
   if (!portalActive) return;
   dns.stop();
   WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
   portalActive = false;
-  if (cfg.ssid.length()) WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
+  if (cfg.ssid.length()) { wifiPrepare(); wifiBegin(); }
   setEmotion(E_NEUTRAL, 0);
 }
 
@@ -4191,6 +4385,7 @@ void drawPortal() {
 
 void wifiPrepare();
 void wifiBegin();
+extern uint8_t wifiNet;
 
 bool connectWifi() {
   if (!cfg.ssid.length()) return false;
@@ -4199,12 +4394,18 @@ bool connectWifi() {
   wifiBegin();
   uint32_t t0 = millis();
   uint8_t dots = 0;
-  while (!wifiOk() && millis() - t0 < WIFI_CONNECT_TIMEOUT) {
+  for (;;) {
+    if (wifiOk()) break;
+    if (millis() - t0 >= WIFI_CONNECT_TIMEOUT) {
+      if (wifiNet || !cfg.ssid2.length()) break;
+      wifiNet = 1; t0 = millis();                       // Hauptnetz nicht da: Ersatz-WLAN versuchen
+      WiFi.disconnect(false); delay(50); wifiBegin();
+    }
     d->clearBuffer();
     d->setFont(u8g2_font_helvB10_tf);
     drawCentered("Verbinde WLAN", 24);
     d->setFont(u8g2_font_helvR08_tf);
-    drawCentered(cfg.ssid.c_str(), 40);
+    drawCentered((wifiNet ? cfg.ssid2 : cfg.ssid).c_str(), 40);
     for (int i = 0; i < 3; i++) {
       if (i == dots % 3) d->drawDisc(56 + i * 8, 54, 2); else d->drawCircle(56 + i * 8, 54, 2);
     }
@@ -4234,18 +4435,79 @@ volatile bool    wifiForce = false;       // vom DNS-Check gesetzt
 volatile uint8_t dnsFails = 0;
 volatile int     wifiLastReason = 0;
 bool     wifiHardReset = false;
+uint8_t  wifiNet = 0;                     // 0 = Haupt-WLAN, 1 = Ersatz-WLAN
+int      rssiLastGood = 0;                // Signal kurz vor einem Abbruch (fürs Protokoll)
+// Neustarts wegen fehlendem WLAN werden immer seltener (20 min, 40 min, … 5 h), z. B. wenn der Router nachts aus ist
+RTC_NOINIT_ATTR uint32_t wifiRstMagic, wifiRstN;
+#define WIFI_RST_MAGIC 0x57494652
+// Signalverlauf: 24 h in 15-min-Schritten
+#define RSSI_N 96
+#define RSSI_SLOT_MS 900000UL
+int8_t   rssiHist[RSSI_N];
+uint8_t  rssiPos = 0, rssiN = 0;
+
+void rssiLoop() {
+  static uint32_t lastS = 0, slot0 = 0; static int32_t sum = 0; static uint16_t cnt = 0;
+  if (since(lastS) < 10000) return;
+  lastS = millis();
+  if (!slot0) slot0 = lastS;
+  if (wifiOk()) { int r = WiFi.RSSI(); if (r < 0) { rssiLastGood = r; sum += r; cnt++; } }
+  if (since(slot0) < RSSI_SLOT_MS) return;
+  slot0 = lastS;
+  rssiHist[rssiPos] = cnt ? (int8_t)max<int32_t>(-127, sum / cnt) : 0;
+  rssiPos = (rssiPos + 1) % RSSI_N; if (rssiN < RSSI_N) rssiN++;
+  sum = 0; cnt = 0;
+}
+
+const char* wifiReasonText(int r) {
+  switch (r) {
+    case 2: case 6: case 7: return "Anmeldung abgelaufen";
+    case 3: case 8: return "abgemeldet";
+    case 4: return "Router: zu lange inaktiv";
+    case 5: return "Router: zu viele Geräte";
+    case 15: case 204: return "Passwort falsch oder Funk gestört";
+    case 200: return "Router nicht mehr gehört";
+    case 201: case 210: case 211: case 212: return "Netz nicht gefunden";
+    case 202: return "Anmeldung abgelehnt";
+    case 203: return "Verbindung abgelehnt";
+    case 205: return "Verbindungsaufbau gescheitert";
+    default: return "unbekannt";
+  }
+}
+
+// Nach drei Fehlversuchen immer mit der bewährten 8,5-dBm-Einstellung (manche SuperMini verbinden sich sonst nicht)
+uint8_t wifiTxNow() { return wifiTries >= 3 ? 0 : cfg.txPow; }
+void wifiApplyTx() {
+  uint8_t t = wifiTxNow();
+#if !WIFI_TXPOWER_FIX
+  if (!t) return;
+#endif
+  WiFi.setTxPower(t == 2 ? WIFI_POWER_19_5dBm : t == 1 ? WIFI_POWER_13dBm : WIFI_POWER_8_5dBm);
+}
+
+// Klingelt gerade etwas, schlummert ein Wecker oder ist in den nächsten 10 min etwas fällig?
+bool planSoon() {
+  if (ringing() || snoozeAt) return true;
+  if (!timeValid()) return false;
+  time_t now = time(nullptr);
+  for (uint8_t i = 0; i < alarmCount; i++) { time_t t = nextAlarmTime(alarms[i], now); if (t && t - now < 600) return true; }
+  for (uint8_t i = 0; i < eventCount; i++) { time_t t = nextEventTime(events[i], now); if (t && t - now < 600) return true; }
+  return false;
+}
 
 void wifiPrepare() {
   WiFi.setHostname(cfg.host.c_str());
   WiFi.setAutoReconnect(true);
   WiFi.setSleep(false);                   // Modem-Schlaf aus: stabiler und schneller erreichbar
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);      // Mesh/Repeater: den stärksten Zugangspunkt nehmen,
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);  // nicht den erstbesten
 }
 
 void wifiBegin() {
-  WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
-#if WIFI_TXPOWER_FIX
-  WiFi.setTxPower(WIFI_POWER_8_5dBm);
-#endif
+  if (!cfg.ssid2.length()) wifiNet = 0;
+  if (wifiNet) WiFi.begin(cfg.ssid2.c_str(), cfg.pass2.c_str());
+  else         WiFi.begin(cfg.ssid.c_str(), cfg.pass.c_str());
+  wifiApplyTx();
 }
 
 bool wifiReallyOk() {
@@ -4262,15 +4524,17 @@ void wifiWatchdog() {
     wifiLostSince = now - 10001;
     wifiLastTry = 0;
   }
-  if (wifiReallyOk() && wifiLostSince == 0) { wifiTries = 0; return; }
+  if (wifiReallyOk() && wifiLostSince == 0) { wifiTries = 0; wifiRstN = 0; return; }
   if (wifiReallyOk()) {                   // gerade wieder verbunden
-    plog("[WLAN] wieder verbunden nach %lu s\n", (unsigned long)((now - wifiLostSince) / 1000));
+    plog("[WLAN] wieder verbunden nach %s (%s%d dBm, Kanal %d)", durText((now - wifiLostSince) / 1000).c_str(),
+         wifiNet ? "Ersatznetz, " : "", (int)WiFi.RSSI(), (int)WiFi.channel());
     wifiLostSince = 0; wifiTries = 0;
     return;
   }
-  if (!wifiLostSince) { wifiLostSince = now; errs.wifi++; pwarn("[WLAN] Verbindung verloren (Grund %d)", wifiLastReason); return; }
+  if (!wifiLostSince) { wifiLostSince = now; errs.wifi++; pwarn("[WLAN] Verbindung verloren: %s (%d), zuletzt %d dBm", wifiReasonText(wifiLastReason), wifiLastReason, rssiLastGood); return; }
   uint32_t lost = now - wifiLostSince;
-  if (lost > WIFI_RESTART_AFTER_MS) {
+  if (lost > (WIFI_RESTART_AFTER_MS << min<uint32_t>(wifiRstN, 4)) && !planSoon()) {   // nie kurz vor/während eines Weckers
+    wifiRstN++;
     perr("[WLAN] seit langem keine Verbindung - Neustart");
     delay(100);
     safeRestart();
@@ -4281,6 +4545,7 @@ void wifiWatchdog() {
   wifiLastTry = now;
   wifiTries++;
   wifiReconnects++;
+  if (cfg.ssid2.length() && wifiTries >= 2) wifiNet = (wifiTries / 2) % 2;   // je zwei Versuche pro Netz
   if (wifiTries % 4 == 0) {               // Treiber hängt? komplett neu starten
     pwarn("[WLAN] Treiber-Reset");
     WiFi.disconnect(true);
@@ -4290,7 +4555,7 @@ void wifiWatchdog() {
     wifiPrepare();
     wifiHardReset = true;
   } else {
-    plog("[WLAN] Neuverbindung, Versuch %u\n", wifiTries);
+    plog("[WLAN] Neuverbindung, Versuch %u%s", wifiTries, wifiNet ? " (Ersatznetz)" : "");
     WiFi.disconnect(false);
     delay(50);
   }
@@ -4353,7 +4618,8 @@ void handleStatus() {
   j += ",\"heap\":" + String(ESP.getFreeHeap());
   j += ",\"ota\":" + String(otaPossible() ? "true" : "false");
   j += ",\"wifi_reconnects\":" + String(wifiReconnects);
-  j += ",\"wifi_reason\":" + String((int)wifiLastReason);
+  j += ",\"wifi_reason\":" + String((int)wifiLastReason) + ",\"wifi_reason_txt\":\"" + String(wifiLastReason ? wifiReasonText(wifiLastReason) : "") + "\"";
+  j += ",\"wifi_backup\":" + String(wifiNet ? "true" : "false");
   j += ",\"part\":\"" + String(runningPartition()) + "\"";
   j += ",\"upd_pw\":" + String(cfg.updPw.length() ? "true" : "false");
   j += ",\"web_pw\":" + String(cfg.webPw.length() ? "true" : "false");
@@ -4371,7 +4637,7 @@ void handleStatus() {
   if (wxValid) {
     j += ",\"wx\":{\"temp\":" + String((float)wxTemp, 1) + ",\"code\":" + String((int)wxCode) +
          ",\"hum\":" + String((int)wxHum) + ",\"wind\":" + String((float)wxWind, 1) +
-         ",\"text\":\"" + String(wxText(wxCode)) + "\"}";
+         ",\"text\":\"" + String(wxText(wxCode)) + "\",\"age\":" + String(since(wxOkAt) / 1000) + "}";
   } else j += ",\"wx\":null";
   j += "}";
   sendJson(j);
@@ -4381,7 +4647,7 @@ void handleGetSettings() {
   String j; j.reserve(700);
   auto B = [](bool v) { return v ? "true" : "false"; };
   char hm[8];
-  j += "{\"ssid\":\"" + jsonEsc(cfg.ssid) + "\"";
+  j += "{\"ssid\":\"" + jsonEsc(cfg.ssid) + "\",\"ssid2\":\"" + jsonEsc(cfg.ssid2) + "\",\"tx_pow\":" + String(cfg.txPow);
   j += ",\"web_pw\":" + String(cfg.webPw.length() ? "true" : "false");
   j += ",\"host\":\"" + jsonEsc(cfg.host) + "\"";
   j += ",\"city\":\"" + jsonEsc(cfg.city) + "\"";
@@ -4401,6 +4667,7 @@ void handleGetSettings() {
   j += ",\"lat\":" + String(cfg.lat, 4);
   j += ",\"lon\":" + String(cfg.lon, 4);
   j += ",\"sl_weather\":" + String(B(cfg.slWeather));
+  j += ",\"sl_forecast\":" + String(B(cfg.slForecast));
   j += ",\"sl_clock\":" + String(B(cfg.slClock));
   j += ",\"sl_wifi\":" + String(B(cfg.slWifi));
   j += ",\"sl_ip\":" + String(B(cfg.slIp));
@@ -4481,6 +4748,7 @@ void handleSaveSettings() {
     if (tz != cfg.tz && tz.length() < 64) { cfg.tz = tz; setenv("TZ", cfg.tz.c_str(), 1); tzset(); pcLastDraw = 0; }
   }
   argBool("sl_weather", cfg.slWeather);
+  argBool("sl_forecast", cfg.slForecast);
   argBool("sl_clock", cfg.slClock);
   argBool("sl_wifi", cfg.slWifi);
   argBool("sl_ip", cfg.slIp);
@@ -4518,8 +4786,8 @@ void handleSaveSettings() {
   if (server.hasArg("fuel_rad")) { float r = constrain(server.arg("fuel_rad").toFloat(), 1.0f, 25.0f); if (r != cfg.fuelRad) { cfg.fuelRad = r; locChange = true; } }
   if (server.hasArg("fuel_key")) {                     // leer = unverändert, "-" = löschen
     String k = server.arg("fuel_key"); k.trim();
-    if (k == "-") { cfg.fuelKey = ""; fuelReset(); }
-    else if (k.length() >= 8 && k.length() <= 64 && k != cfg.fuelKey) { cfg.fuelKey = k; locChange = true; }
+    if (k == "-") { cfg.fuelKey = ""; fuelKeySync(); fuelReset(); }
+    else if (k.length() >= 8 && k.length() <= 64 && k != cfg.fuelKey) { cfg.fuelKey = k; fuelKeySync(); locChange = true; }
   }
   if (server.hasArg("upd_pw")) {                          // leer = kein Passwort
     String pw = server.arg("upd_pw");
@@ -4562,12 +4830,12 @@ void handleWifiSave() {
   if (!ssid.length() || ssid.length() > 32) { sendJson("{\"ok\":false,\"err\":\"SSID fehlt\"}", 400); return; }
   String pass = server.arg("pass");
   if (pass.length() && pass.length() < 8) { sendJson("{\"ok\":false,\"err\":\"Passwort muss mind. 8 Zeichen haben\"}", 400); return; }
+  String wp = server.arg("webpw");
+  if (wp.length() && (wp.length() < 4 || wp.length() > 32)) { sendJson("{\"ok\":false,\"err\":\"Dashboard-Passwort: 4 bis 32 Zeichen\"}", 400); return; }
   cfg.ssid = ssid;
   cfg.pass = pass;
   if (server.hasArg("host")) cfg.host = sanitizeHost(server.arg("host"));
   if (server.hasArg("oled")) cfg.oled = server.arg("oled").toInt() == 1 ? 1 : 0;
-  String wp = server.arg("webpw");
-  if (wp.length() && (wp.length() < 4 || wp.length() > 32)) { sendJson("{\"ok\":false,\"err\":\"Dashboard-Passwort: 4 bis 32 Zeichen\"}", 400); return; }
   if (wp.length()) cfg.webPw = wp;                       // leer = unverändert (bei Ersteinrichtung: keins)
   else if (server.arg("webpw_clear") == "1") cfg.webPw = "";
   saveSettings();
@@ -4576,6 +4844,166 @@ void handleWifiSave() {
   restartAt = millis() + 1500;
 }
 
+
+void handleWifi2Save() {                                 // Ersatz-WLAN (ssid leer = entfernen), gilt ohne Neustart
+  if (server.hasArg("tx")) cfg.txPow = constrain(server.arg("tx").toInt(), 0, 2);
+  if (server.hasArg("ssid")) {
+    String ssid = server.arg("ssid"); ssid.trim();
+    String pass = server.arg("pass");
+    if (ssid.length() > 32) { sendJson("{\"ok\":false,\"err\":\"SSID zu lang\"}", 400); return; }
+    if (pass.length() && (pass.length() < 8 || pass.length() > 63)) { sendJson("{\"ok\":false,\"err\":\"Passwort muss 8 bis 63 Zeichen haben\"}", 400); return; }
+    if (!ssid.length()) { cfg.ssid2 = ""; cfg.pass2 = ""; }
+    else { if (pass.length() || ssid != cfg.ssid2) cfg.pass2 = pass; cfg.ssid2 = ssid; }
+  }
+  saveSettings();
+  wifiApplyTx();
+  plog("[WLAN] Ersatznetz: %s, Sendeleistung Stufe %u", cfg.ssid2.length() ? cfg.ssid2.c_str() : "keins", cfg.txPow);
+  sendOk();
+}
+
+void handleWifiStats() {
+  String j; j.reserve(700);
+  bool ok = wifiOk();
+  j = "{\"ok\":true,\"rssi\":" + String(ok ? WiFi.RSSI() : 0) + ",\"channel\":" + String(ok ? (int)WiFi.channel() : 0);
+  j += ",\"bssid\":\"" + (ok ? WiFi.BSSIDstr() : String("")) + "\",\"tx\":" + String(cfg.txPow) + ",\"tx_now\":" + String(wifiTxNow());
+  j += ",\"backup\":" + String(wifiNet ? "true" : "false") + ",\"reconnects\":" + String(wifiReconnects);
+  j += ",\"step_min\":" + String(RSSI_SLOT_MS / 60000) + ",\"hist\":[";            // älteste zuerst, 0 = keine Verbindung
+  for (int i = 0; i < rssiN; i++) { if (i) j += ","; j += String((int)rssiHist[(rssiPos + RSSI_N - rssiN + i) % RSSI_N]); }
+  j += "]}";
+  sendJson(j);
+}
+
+// ---- Sicherung: alle gespeicherten Einstellungen als Textdatei, Zeilen "Typ Name Wert" ----
+#define BK_HEAD "PCBUDDY-BACKUP 1"
+bool bkIsBlob(int t) { return t == 0x41 || t == 0x42 || t == 0x48; }   // NVS führt Blobs intern unter mehreren Typen
+bool bkSecret(const char* k) {
+  return !strcmp(k, "pass") || !strcmp(k, "pass2") || !strcmp(k, "webPw") || !strcmp(k, "updPw") || !strcmp(k, "fuelKey");
+}
+void bkHex(String& o, const uint8_t* b, size_t n) {
+  static const char H[] = "0123456789abcdef";
+  for (size_t i = 0; i < n; i++) { o += H[b[i] >> 4]; o += H[b[i] & 15]; }
+}
+uint32_t bkCrc(const char* s, size_t n) { return esp_rom_crc32_le(0, (const uint8_t*)s, n); }
+
+void handleBackup() {
+  bool sec = server.arg("secrets") == "1";
+  saveSettings();                                        // damit auch nie geänderte Werte drin sind
+  String o; o.reserve(9000);
+  o = BK_HEAD " v" FW_VERSION "\n";
+  nvs_handle_t h;
+  if (nvs_open("pcbuddy", NVS_READONLY, &h) != ESP_OK) { sendJson("{\"ok\":false,\"err\":\"Speicher nicht lesbar\"}", 500); return; }
+  nvs_iterator_t it = nullptr;
+  for (esp_err_t e = nvs_entry_find("nvs", "pcbuddy", NVS_TYPE_ANY, &it); e == ESP_OK; e = nvs_entry_next(&it)) {
+    nvs_entry_info_t i; nvs_entry_info(it, &i);
+    if (!sec && bkSecret(i.key)) continue;
+    size_t n = 0;
+    if (i.type == NVS_TYPE_U8)       { uint8_t v;  if (nvs_get_u8(h, i.key, &v) == ESP_OK)  o += String("u8 ") + i.key + " " + String(v) + "\n"; }
+    else if (i.type == NVS_TYPE_U16) { uint16_t v; if (nvs_get_u16(h, i.key, &v) == ESP_OK) o += String("u16 ") + i.key + " " + String(v) + "\n"; }
+    else if (i.type == NVS_TYPE_U32) { uint32_t v; if (nvs_get_u32(h, i.key, &v) == ESP_OK) o += String("u32 ") + i.key + " " + String((unsigned long)v) + "\n"; }
+    else if (i.type == NVS_TYPE_STR || bkIsBlob(i.type)) {
+      bool str = i.type == NVS_TYPE_STR;
+      if ((str ? nvs_get_str(h, i.key, nullptr, &n) : nvs_get_blob(h, i.key, nullptr, &n)) != ESP_OK || !n || n > 4000) continue;
+      uint8_t* b = (uint8_t*)malloc(n);
+      if (!b) continue;
+      if ((str ? nvs_get_str(h, i.key, (char*)b, &n) : nvs_get_blob(h, i.key, b, &n)) == ESP_OK) {
+        o += String(str ? "str " : "blob ") + i.key + " ";
+        bkHex(o, b, str ? n - 1 : n);
+        o += "\n";
+      }
+      free(b);
+    }
+  }
+  nvs_release_iterator(it);
+  nvs_close(h);
+  char e[24]; snprintf(e, sizeof(e), "END %08lx\n", (unsigned long)bkCrc(o.c_str(), o.length()));
+  o += e;
+  server.sendHeader("Content-Disposition", "attachment; filename=\"pcbuddy-sicherung.txt\"");
+  server.sendHeader("Cache-Control", "no-store");
+  server.send(200, "text/plain; charset=utf-8", o);
+  plog("[Sicherung] erstellt (%s Passwörter)", sec ? "mit" : "ohne");
+}
+
+int bkNib(char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+
+// Eine Zeile prüfen (write = false) bzw. schreiben. Nur bekannte Namen mit passendem Typ werden angenommen.
+// Rückgabe: 1 = ok, 0 = unbekannt (überspringen), -1 = fehlerhaft
+int bkLine(nvs_handle_t h, const char* ln, size_t len, bool write) {
+  char type[6] = "", key[16] = "";
+  size_t p = 0, q = 0;
+  while (p < len && ln[p] != ' ' && q < 5) type[q++] = ln[p++];
+  type[q] = 0;
+  if (p >= len || ln[p] != ' ') return -1;
+  p++; q = 0;
+  while (p < len && ln[p] != ' ' && q < 15) key[q++] = ln[p++];
+  key[q] = 0;
+  if (!q || p >= len || ln[p] != ' ') return -1;
+  p++;
+  const char* v = ln + p; size_t vn = len - p;
+  bool num = type[0] == 'u';
+  nvs_type_t want = !strcmp(type, "u8") ? NVS_TYPE_U8 : !strcmp(type, "u16") ? NVS_TYPE_U16 : !strcmp(type, "u32") ? NVS_TYPE_U32 :
+                    !strcmp(type, "str") ? NVS_TYPE_STR : !strcmp(type, "blob") ? NVS_TYPE_BLOB : NVS_TYPE_ANY;
+  if (want == NVS_TYPE_ANY) return -1;
+  uint32_t n = 0;
+  if (num) {
+    if (!vn || vn > 10) return -1;
+    uint64_t x = 0;
+    for (size_t i = 0; i < vn; i++) { if (v[i] < '0' || v[i] > '9') return -1; x = x * 10 + (v[i] - '0'); }
+    if (x > (want == NVS_TYPE_U8 ? 0xFFull : want == NVS_TYPE_U16 ? 0xFFFFull : 0xFFFFFFFFull)) return -1;
+    n = (uint32_t)x;
+  } else {
+    if (vn % 2 || vn > 8000) return -1;
+    for (size_t i = 0; i < vn; i++) if (bkNib(v[i]) < 0) return -1;
+  }
+  bool plan = !strcmp(key, "alarms") || !strcmp(key, "events");
+  if (plan) { if (want != NVS_TYPE_BLOB) return 0; }
+  else if (!strcmp(key, "plVer")) { if (want != NVS_TYPE_U8) return 0; }
+  else { nvs_type_t have; if (nvs_find_key(h, key, &have) != ESP_OK || (have != want && !(want == NVS_TYPE_BLOB && bkIsBlob(have)))) return 0; }
+  if (!write) return 1;
+  if (want == NVS_TYPE_U8) return nvs_set_u8(h, key, n) == ESP_OK ? 1 : -1;
+  if (want == NVS_TYPE_U16) return nvs_set_u16(h, key, n) == ESP_OK ? 1 : -1;
+  if (want == NVS_TYPE_U32) return nvs_set_u32(h, key, n) == ESP_OK ? 1 : -1;
+  size_t bn = vn / 2;
+  if (!bn && want == NVS_TYPE_BLOB) return 0;
+  uint8_t* b = (uint8_t*)malloc(bn + 1);
+  if (!b) return -1;
+  for (size_t i = 0; i < bn; i++) b[i] = bkNib(v[2 * i]) << 4 | bkNib(v[2 * i + 1]);
+  b[bn] = 0;
+  esp_err_t e = want == NVS_TYPE_STR ? nvs_set_str(h, key, (char*)b) : nvs_set_blob(h, key, b, bn);
+  free(b);
+  return e == ESP_OK ? 1 : -1;
+}
+
+void handleRestore() {
+  auto bad = [](const char* m) { sendJson(String("{\"ok\":false,\"err\":\"") + m + "\"}", 400); };
+  String t = server.arg("plain");
+  t.replace("\r", "");
+  if (!t.startsWith(BK_HEAD " ")) { bad("Das ist keine PCBuddy-Sicherung"); return; }
+  int e = t.lastIndexOf("\nEND ");
+  if (e < 0) { bad("Datei ist unvollständig"); return; }
+  if (strtoul(t.c_str() + e + 5, nullptr, 16) != bkCrc(t.c_str(), e + 1)) { bad("Datei ist beschädigt oder wurde verändert"); return; }
+  saveSettings();                                        // alle bekannten Namen sind danach vorhanden
+  nvs_handle_t h;
+  if (nvs_open("pcbuddy", NVS_READWRITE, &h) != ESP_OK) { bad("Speicher nicht beschreibbar"); return; }
+  int done = 0, skip = 0;
+  for (int pass = 0; pass < 2; pass++) {                 // erst alles prüfen, dann schreiben
+    if (pass) { nvs_erase_key(h, "alarms"); nvs_erase_key(h, "events"); done = skip = 0; }
+    int p = t.indexOf('\n') + 1;
+    while (p < e + 1) {
+      int q = t.indexOf('\n', p);
+      if (q < 0 || q > e) q = e;
+      int r = q > p ? bkLine(h, t.c_str() + p, q - p, pass == 1) : 1;
+      if (r < 0 && !pass) { nvs_close(h); bad("Datei enthält ungültige Zeilen"); return; }
+      if (r > 0) done++; else skip++;
+      p = q + 1;
+    }
+  }
+  nvs_commit(h);
+  nvs_close(h);
+  plog("[Sicherung] eingespielt: %d Werte, %d übersprungen", done, skip);
+  sendJson("{\"ok\":true,\"done\":" + String(done) + ",\"skipped\":" + String(skip) + "}");
+  showMsg("Sicherung", "eingespielt", "Neustart...", 3000);
+  restartAt = millis() + 1200;
+}
 
 // ---- API: Wecker & Termine ----
 int argEmotion(int def) {
@@ -4732,14 +5160,20 @@ uint32_t argMs(uint32_t def) { return server.hasArg("ms") ? (uint32_t)server.arg
 
 void setupServer() {
   server.enableCORS(true);
+  static const char* hdr[] = {"Origin"};
+  server.collectHeaders(hdr, 1);
   webOn("/", HTTP_GET, handleRoot);
   webOn("/dashboard", HTTP_GET, []() { server.send_P(200, "text/html", DASH_HTML); });
   webOn("/setup", HTTP_GET, []() { server.send_P(200, "text/html", PORTAL_HTML); });
   webOn("/api/status", HTTP_GET, handleStatus);
-  webOn("/api/settings", HTTP_GET, handleGetSettings);
-  webOn("/api/settings", HTTP_POST, handleSaveSettings);
+  webOwn("/api/settings", HTTP_GET, handleGetSettings);
+  webOwn("/api/settings", HTTP_POST, handleSaveSettings);
   webOn("/api/scan", HTTP_GET, handleScan);
-  webOn("/api/wifi", HTTP_POST, handleWifiSave);
+  webOwn("/api/wifi", HTTP_POST, handleWifiSave);
+  webOwn("/api/wifi2", HTTP_POST, handleWifi2Save);
+  webOn("/api/wifi/stats", HTTP_GET, handleWifiStats);
+  webOwn("/api/backup", HTTP_GET, handleBackup);
+  webOwn("/api/restore", HTTP_POST, handleRestore);
 
   webOn("/api/emotion", []() {
     int e = parseEmotion(server.arg("name"));
@@ -4861,8 +5295,8 @@ void setupServer() {
     if (id < 0 || id >= MELODY_COUNT) { sendJson("{\"ok\":false,\"err\":\"unbekannter Ton\"}", 400); return; }
     playMelody(id, 1); sendOk();
   });
-  webOn("/api/portal",  []() { sendOk(); startPortal(); });
-  webOn("/api/webpw", HTTP_POST, []() {                    // Dashboard-Passwort setzen (leer = entfernen)
+  webOwn("/api/portal", HTTP_POST, []() { sendOk(); startPortal(); });
+  webOwn("/api/webpw", HTTP_POST, []() {                    // Dashboard-Passwort setzen (leer = entfernen)
     String pw = server.arg("pw");
     if (pw.length() && (pw.length() < 4 || pw.length() > 32)) { sendJson("{\"ok\":false,\"err\":\"Passwort: 4 bis 32 Zeichen\"}", 400); return; }
     cfg.webPw = pw; saveSettings(); otaPwChanged();
@@ -4870,10 +5304,10 @@ void setupServer() {
     sendOk();
   });
   webOn("/api/update", HTTP_POST, handleUpdateDone, handleUpdateUpload);
-  webOn("/api/restart", []() { plog("[System] Neustart per Dashboard"); sendOk(); restartAt = millis() + 500; });
+  webOwn("/api/restart", HTTP_ANY, []() { plog("[System] Neustart per Dashboard"); sendOk(); restartAt = millis() + 500; });
   webOn("/api/log", handleLog);
   webOn("/api/fuel", handleFuel);
-  webOn("/api/reset",   []() {
+  webOwn("/api/reset", HTTP_POST, []() {
     sendOk();
     factoryReset();
     showMsg("Zurückgesetzt", "Neustart...", "", 3000);
@@ -5068,23 +5502,28 @@ void setup() {
   if (PIN_BUZZER >= 0) { pinMode(PIN_BUZZER, OUTPUT); digitalWrite(PIN_BUZZER, LOW); }
 
   loadSettings();
+  fuelKeySync();
   loadPlans();
+  otaBootCheck();
+  if (wifiRstMagic != WIFI_RST_MAGIC || wifiRstN > 100 || esp_reset_reason() == ESP_RST_POWERON) { wifiRstMagic = WIFI_RST_MAGIC; wifiRstN = 0; }
+  setenv("TZ", cfg.tz.c_str(), 1);
+  tzset();
+  updateQuiet();                           // nach einem Neustart nachts: leise und dunkel starten (Uhrzeit bleibt erhalten)
   randomSeed(esp_random());
   initDisplay();
+  updateBrightness();
   bootAnimation();
 
   WiFi.persistent(false);
   WiFi.onEvent([](WiFiEvent_t, WiFiEventInfo_t info) { wifiLastReason = info.wifi_sta_disconnected.reason; },
                ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
   WiFi.mode(WIFI_STA);
-  setenv("TZ", cfg.tz.c_str(), 1);
-  tzset();
   configTzTime(cfg.tz.c_str(), "pool.ntp.org", "time.google.com");
 
   if (!cfg.ssid.length()) {
     startPortal();
   } else if (connectWifi()) {
-    plog("[WLAN] Verbunden: %s  IP %s\n", cfg.ssid.c_str(), WiFi.localIP().toString().c_str());
+    plog("[WLAN] Verbunden: %s  IP %s", (wifiNet ? cfg.ssid2 : cfg.ssid).c_str(), WiFi.localIP().toString().c_str());
     startMdns();
     showMsg("Verbunden!", WiFi.localIP().toString(), cfg.host + ".local", 4000);
   } else {
@@ -5096,6 +5535,11 @@ void setup() {
   xTaskCreate(weatherTask, "weather", 10240, nullptr, 1, nullptr);
   lastActivity = millis();
   nextBlink = millis() + 2000;
+  // Watchdog: hängt die Hauptschleife länger als 30 s, startet PCBuddy neu (statt eingefroren stehen zu bleiben)
+  esp_task_wdt_config_t wdt = {};
+  wdt.timeout_ms = 30000; wdt.idle_core_mask = 0; wdt.trigger_panic = true;
+  esp_task_wdt_reconfigure(&wdt);
+  enableLoopWDT();
 }
 
 void loop() {
@@ -5114,6 +5558,8 @@ void loop() {
   // die sonst "in der Zukunft" lägen und bei uint32-Differenzen überlaufen würden.
   uint32_t now = millis();
 
+  updGuard();
+  rssiLoop();
   wifiWatchdog();
   static bool wasOk = wifiOk();
   bool ok = wifiOk();

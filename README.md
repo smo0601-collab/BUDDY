@@ -43,14 +43,15 @@ komplett über eine Web-Oberfläche im Heimnetz steuern. Auch Firmware-Updates g
 | **7 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
 | **Wecker** | bis zu 8 Wecker mit Wochentagen, eigenem Gesicht, eigener Melodie, Vibration und Schlummern. Klingelt auch im Ruhemodus. |
 | **Termine** | bis zu 20 Termine, einmalig oder täglich/wöchentlich/monatlich/jährlich (Geburtstage), Erinnerung vorher, eigenes Gesicht und eigene Melodie |
-| **Info-Folien** | Wetter (Open-Meteo, ohne API-Key), Spritpreise E5/E10, Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
+| **Info-Folien** | Wetter und 3-Tage-Vorhersage (Open-Meteo, ohne API-Key), Spritpreise E5/E10, Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
 | **Spritpreise** | günstigste geöffnete Tankstelle im Umkreis für Super E5 und E10 (Tankerkönig / MTS-K, kostenloser API-Schlüssel) |
 | **Text** | Lauftext (Geschwindigkeit 1–10) oder stehender Text, mit Umlauten, ß, €, ° |
 | **Spruch des Tages** | jeden Tag ein anderer Spruch als Lauftext im eingestellten Zeitfenster – für jeden Tag im Jahr ist einer eingebaut, eigene Sprüche und Tages-Grüße möglich |
 | **Ruhemodus** | nach Zeitplan oder per 3× Tippen: gedimmt, ohne Ton, mit Schlafgesicht, Uhr oder Display aus |
 | **Web-Dashboard** | alles einstellbar im Browser, in Tabs aufgeteilt, fürs Handy optimiert |
 | **Update per WLAN** | `.bin`-Datei im Dashboard hochladen oder per Arduino IDE über das Netzwerk |
-| **Stabil** | WLAN-Wächter mit automatischer Neuverbindung, Selbstheilung des 1,3"-Displays |
+| **Stabil** | WLAN-Wächter mit automatischer Neuverbindung und Ersatz-WLAN, Watchdog, Selbstheilung des 1,3"-Displays |
+| **Updates & Sicherung** | neue Version per Klick im Dashboard, automatische Rückkehr zur alten Version bei Problemen, Einstellungen sichern und einspielen |
 | **API** | jede Aktion per HTTP oder USB-Seriell, z. B. für Skripte, Stream Deck oder Home Assistant |
 
 ---
@@ -260,6 +261,13 @@ Info-Folien und Uhr **bleiben offen, bis du doppelt tippst**.
 **Wenn ein Wecker klingelt:** **Tippen** oder **Schütteln** = schlummern, **2× tippen** oder **lang drücken** = aus.
 Bei einer **Termin-Erinnerung** reicht einmal Tippen.
 
+### Vorhersage
+
+<img src="docs/img/vorhersage.png" alt="Info-Folie Vorhersage mit drei Tagen" width="760">
+
+Heute, morgen und übermorgen mit Wettersymbol, Höchst-/Tiefsttemperatur und Regenwahrscheinlichkeit. Abschaltbar unter
+*Anzeige → Info-Folien*.
+
 ### Spritpreise
 
 <img src="docs/img/spritpreise.png" alt="Info-Folie Spritpreise mit E5 und E10" width="760">
@@ -368,8 +376,8 @@ Im Browser unter **http://pcbuddy.local**. Die Oberfläche läuft komplett auf d
 | **Anzeige** | Display-Typ, Helligkeit, Drehen, Info-Folien, Ton, Sensoren, Live-Sensor-Test |
 | **Ruhemodus** | Zeitplan, Helligkeit, Anzeige, Ton/Vibration |
 | **Ort & Zeit** | Ortssuche fürs Wetter, Zeitzone, Gerätename, Spritpreise (API-Schlüssel, Umkreis) |
-| **WLAN** | Verbindung anzeigen, Netz wechseln |
-| **System** | Fehlerprotokoll, Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
+| **WLAN** | Verbindung, Signalverlauf über 24 Stunden, Netz wechseln, Ersatz-WLAN, Sendeleistung |
+| **System** | Fehlerprotokoll, Protokoll, Zugang (Dashboard-Passwort), Firmware-Update, Sicherung, Neustart, Setup-Portal, Werkseinstellungen, API-Beispiele |
 
 Geänderte Einstellungen erkennt das Dashboard selbst und blendet eine *Speichern*-Leiste ein. Jeder Tab hat eine eigene
 Adresse, z. B. `http://pcbuddy.local/#text`.
@@ -387,7 +395,20 @@ Klingelt gerade ein Wecker, erscheint oben auf jeder Seite eine Leiste mit *Schl
 
 ---
 
+## Sicherung
+
+**System → Sicherung** speichert alle Einstellungen, Wecker, Termine und eigenen Sprüche in einer Datei und spielt sie
+wieder ein. Passwörter und der Sprit-Schlüssel sind nur dabei, wenn du „Mit Passwörtern“ einschaltest; sie sind dann in
+der Datei lesbar. Beschädigte oder veränderte Dateien werden abgelehnt.
+
 ## Firmware-Update per WLAN
+
+**Am einfachsten:** Unter **System → Firmware-Update** zeigt das Dashboard an, wenn es eine neue Version gibt.
+„Jetzt installieren“ erledigt den Rest. Gesucht wird im Browser auf GitHub (höchstens alle 12 Stunden und beim Öffnen des
+Tabs „System“), PCBuddy selbst fragt nicht an.
+
+**Absicherung:** Eine neue Version gilt erst nach 45 Sekunden Laufzeit als gut. Stürzt sie vorher ab, startet wieder die
+alte Version und das Fehlerprotokoll meldet es. Deshalb in der ersten Minute nach einem Update nicht den Strom ziehen.
 
 <img src="docs/img/dashboard-system.png" alt="Dashboard – System mit Firmware-Update" width="760">
 
@@ -473,7 +494,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.14.1**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.15.0**.
 
 ## Lizenz
 

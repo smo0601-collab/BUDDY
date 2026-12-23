@@ -1,6 +1,6 @@
 # PCBuddy – HTTP-API und Seriell-Befehle
 
-Alle Aktionen funktionieren per **GET oder POST**. Antwort ist JSON, meist `{"ok":true}`.
+Alle Aktionen funktionieren per **GET oder POST**, wenn nichts anderes dabeisteht. Antwort ist JSON, meist `{"ok":true}`.
 Basis-Adresse: `http://pcbuddy.local` (oder die IP-Adresse). CORS ist freigegeben, die Aufrufe gehen also auch aus
 eigenen Webseiten.
 
@@ -84,7 +84,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `/api/webpw` | POST | `pw` = neues Dashboard-Passwort (4–32 Zeichen), leer = Passwort entfernen |
 
 **`/api/status` liefert:** `name`, `fw`, `host`, `ip`, `ssid`, `rssi`, `mode`, `emotion`, `portal`, `quiet`,
-`quiet_mode`, `cycle`, `bright`, `oled`, `uptime`, `heap`, `ota`, `part`, `upd_pw`, `wifi_reconnects`, `wifi_reason`,
+`quiet_mode`, `cycle`, `bright`, `oled`, `uptime`, `heap`, `ota`, `part`, `upd_pw`, `wifi_reconnects`, `wifi_reason`, `wifi_reason_txt`, `wifi_backup`,
 `web_pw`, `oled_heals`, `warn`, `errors`, `err_saved`, `city`, `ringing` (`alarm`, `event` oder leer), `ring_test`, `next_alarm` (z. B. `morgen 07:30`), `time`, `wx` (`temp`, `code`, `hum`, `wind`, `text`)
 
 **Felder für `/api/settings`:**
@@ -98,7 +98,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `quiet_on`, `quiet_from`, `quiet_to` | Ruhemodus-Zeitplan (`HH:MM`) |
 | `quiet_bright`, `quiet_disp`, `quiet_mute`, `quiet_novibe` | Ruhemodus: Helligkeit, Anzeige (0 Gesicht, 1 Schlaf, 2 Uhr, 3 aus), Ton aus, Vibration aus |
 | `city`, `lat`, `lon`, `tz` | Ort fürs Wetter, Zeitzone (POSIX-String) |
-| `sl_weather`, `sl_fuel`, `sl_clock`, `sl_events`, `sl_spruch`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
+| `sl_weather`, `sl_forecast`, `sl_fuel`, `sl_clock`, `sl_events`, `sl_spruch`, `sl_wifi`, `sl_ip`, `sl_fw`, `lock_info` | Info-Folien, Doppeltipp sperren |
 | `fuel_key`, `fuel_rad` | Tankerkönig-API-Schlüssel (leer = unverändert, `-` = löschen), Umkreis in km (1–25) |
 | `info_auto` | Info-Folien nach so vielen Minuten automatisch schließen (0 = nie) |
 | `sp_on`, `sp_from`, `sp_to`, `sp_every` | Spruch des Tages: an/aus, Zeitfenster (`HH:MM`), Wiederholung in Minuten (0 = einmal am Tag) |
@@ -121,8 +121,15 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `/api/log` | Protokoll: die letzten 64 Ereignisse (neueste zuerst) als JSON mit Stufe `l` (0 Info, 1 Warnung, 2 Fehler); `?txt=1` als Textdatei, `?clear=1` leeren |
 | `/api/log?err=1` | Fehlerprotokoll (übersteht Stromausfall): Zähler `crash`, `wdt`, `brown`, `wifi` und Einträge mit Anzahl `n`; `&txt=1` als Datei, `&clear=1` leeren |
 | `/api/restart` | Neustart |
-| `/api/portal` | WLAN-Setup-Portal öffnen |
-| `/api/reset` | **Werkseinstellungen** (löscht WLAN und alle Einstellungen) |
+| `/api/portal` | WLAN-Setup-Portal öffnen (**nur POST**) |
+| `/api/reset` | **Werkseinstellungen** (löscht WLAN und alle Einstellungen, **nur POST**) |
+| `/api/backup` | Sicherung als Textdatei (GET), mit `secrets=1` samt Passwörtern |
+| `/api/restore` | Sicherung einspielen (POST, Dateiinhalt als `text/plain`), startet neu |
+| `/api/wifi/stats` | Signal, Kanal, Zugangspunkt, `hist` = Signal der letzten 24 h in 15-min-Schritten (0 = keine Verbindung) |
+| `/api/wifi2` | Ersatz-WLAN (POST): `ssid` (leer = entfernen), `pass`, `tx` = Sendeleistung 0–2 |
+
+**Schutz vor fremden Webseiten:** Einstellungen, WLAN, Passwort, Update, Sicherung, Neustart, Portal und Werkseinstellungen
+lassen sich nicht aus anderen Webseiten heraus aufrufen (Antwort `403`). Skripte, `curl` und Home Assistant sind nicht betroffen.
 
 ## USB-Seriell (115200 Baud, Zeilenende `\n`)
 
