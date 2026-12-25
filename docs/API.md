@@ -12,6 +12,8 @@ z. B. `curl -u admin:PASSWORT "http://pcbuddy.local/api/status"`. Ohne Anmeldung
 | Endpunkt | Parameter | Wirkung |
 |---|---|---|
 | `/api/emotion` | `name`, `ms` (Standard 10000, `0` = dauerhaft) | Emotion anzeigen |
+| `/api/festive` | `show=0…8` (10 s Vorschau), mit `show=1&count=1` Silvester-Countdown | Festtagsgesichter mit Zeiträumen, `now` = heute aktiv (-1 = keins) |
+| `/api/festive/set` | nur POST: `on0…8`, `f0…8`, `t0…8` (`TT.MM.`, beide leer = automatisch), `night=0\|1` | Festtagsgesichter einstellen |
 | `/api/tap` | – | wie einmal Tippen |
 | `/api/double` | – | wie Doppeltipp (Info-Folien an/aus) |
 | `/api/long` | – | wie langes Drücken (verliebt) |

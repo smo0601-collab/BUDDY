@@ -138,6 +138,9 @@ a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;
 .fbest small{display:block;color:var(--mut);font-size:11.5px}.fbest b{font-size:26px;font-variant-numeric:tabular-nums;letter-spacing:.5px}.fbest b sup{font-size:14px;margin-left:1px}.fbest span{display:block;font-size:12.5px;color:var(--mut);margin-top:2px}
 .rssi{width:100%;height:auto;max-height:170px;display:block;margin-top:10px}
 .newfw{border:1px solid var(--acc);border-radius:10px;padding:12px;margin:10px 0}.newfw ul{margin:8px 0;padding-left:18px;font-size:13px;color:var(--mut)}.newfw li{margin:3px 0}
+.fe{display:grid;grid-template-columns:auto 1fr 84px 84px auto;gap:8px;align-items:center;padding:6px 0;border-bottom:1px solid var(--line)}
+.fe input[type=text]{padding:8px;text-align:center}.fe .btn{padding:8px 11px}.fe b{font-weight:500}.fe.now b{color:var(--acc)}
+@media(max-width:520px){.fe{grid-template-columns:auto 1fr 62px 62px auto;gap:6px}.fe input[type=text]{padding:8px 2px;font-size:13px}.fe .btn{padding:8px 9px}.fe b{font-size:13.5px}}
 .ftab{width:100%;border-collapse:collapse;font-size:13px}.ftab th{text-align:left;color:var(--mut);font-weight:500;font-size:11.5px;padding:4px 6px;border-bottom:1px solid var(--line)}
 .ftab td{padding:5px 6px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}.ftab td.n,.ftab th.n{text-align:right}.ftab tr.zu td{opacity:.45}.ftab .best{color:var(--acc);font-weight:700}
 .pl{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}.pl:first-child{border-top:0}
@@ -200,6 +203,11 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <label>Welche Emotionen machen mit?</label><div class="emo" id="cyList"></div>
 <div class="flex" style="margin-top:12px"><button class="btn" onclick="cyAll(1)">Alle</button><button class="btn" onclick="cyAll(0)">Keine</button><span style="flex:1"></span><button class="btn pri" onclick="cySave()">Übernehmen</button></div>
 <p class="hint">Im Ruhemodus und beim Schlafen pausiert der Wechsel. Eine Emotion, die du oben selbst wählst, läuft erst ihre Dauer ab, danach geht der Durchlauf weiter.</p></div>
+<div class="card wide"><h2>Festtagsgesichter</h2>
+<p class="hint" style="margin-top:0" id="feNow"></p><div id="feList"></div>
+<label class="tg" style="margin-top:10px"><span>Jahreswechsel trotz Ruhemodus zeigen<small>an Silvester von 23:50 bis 0:15 Uhr wach, mit Ton zu Mitternacht</small></span><input type="checkbox" id="feNight"></label>
+<div class="flex" style="margin-top:12px"><button class="btn" onclick="act('/api/festive?show=1&count=1')">▶ Countdown vorführen</button><span style="flex:1"></span><button class="btn pri" onclick="feSave()">Übernehmen</button></div>
+<p class="hint">Im Zeitraum ersetzt das Festtagsgesicht das normale Ruhegesicht. Datum als TT.MM. eingeben; leere Felder = automatisch (grau). Ostern, Karneval und die Adventskerzen berechnet PCBuddy jedes Jahr selbst.</p></div>
 <div class="card"><h2>Gesten simulieren</h2><div class="grid">
 <button class="btn" onclick="act('/api/tap')">Tippen</button><button class="btn" onclick="act('/api/double')">Doppeltipp</button>
 <button class="btn" onclick="act('/api/long')">Lang (Love)</button><button class="btn" onclick="quiet('toggle')">3× (Ruhe)</button>
@@ -572,7 +580,7 @@ async function fuelDel(){if(!confirm('API-Schlüssel entfernen? Die Spritpreise 
 // ---- Tabs ----
 function showTab(t){if(!$('.tab[data-t="'+t+'"]'))t='start';
  $$('.tab').forEach(b=>b.classList.toggle('on',b.dataset.t===t));$$('.panel').forEach(p=>p.classList.toggle('on',p.dataset.p===t));
- $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}if(t==='place')fuelLoad(0);if(t==='wifi')wfStats();if(t==='sys')updCheck(0)}
+ $('#savebar').classList.toggle('show',dirty&&FORM_TABS.includes(t));if(location.hash!=='#'+t)history.replaceState(null,'','#'+t);if(t==='plan')plLoad();if(t==='sys'){logLoad();errLoad()}if(t==='place')fuelLoad(0);if(t==='wifi')wfStats();if(t==='face')feLoad();if(t==='sys')updCheck(0)}
 $$('.tab').forEach(b=>b.onclick=()=>showTab(b.dataset.t));
 function curTab(){return(location.hash||'#start').slice(1)}
 function setDirty(v){dirty=v;$('#savebar').classList.toggle('show',v&&FORM_TABS.includes(curTab()))}
@@ -699,6 +707,13 @@ async function bkLoad(){const f=$('#bkFile').files[0];if(!f){toast('Bitte Sicher
  if(!confirm('Sicherung einspielen? Die jetzigen Einstellungen, Wecker und Termine werden ersetzt, danach startet PCBuddy neu.'))return;
  try{const j=await (await fetch('/api/restore',{method:'POST',headers:{'Content-Type':'text/plain'},body:await f.text()})).json();
   if(!j.ok){toast(j.err||'Fehler',1);return}toast('Eingespielt – Neustart…');setTimeout(()=>location.reload(),9000)}catch(e){toast('Fehler beim Einspielen',1)}}
+
+// ---- Festtagsgesichter ----
+async function feLoad(){try{const j=await (await fetch('/api/festive',{cache:'no-store'})).json(),L=$('#feList');
+ L.innerHTML=j.items.map((f,i)=>'<div class="fe'+(i===j.now?' now':'')+'"><input type="checkbox" id="feo'+i+'"'+(f.on?' checked':'')+' aria-label="'+esq(f.name)+'"><b>'+esq(f.name)+'</b><input type="text" id="fef'+i+'" maxlength="6" aria-label="von" placeholder="'+(f.auto?f.from||'TT.MM.':'von')+'" value="'+(f.auto?'':f.from)+'"><input type="text" id="fet'+i+'" maxlength="6" aria-label="bis" placeholder="'+(f.auto?f.to||'TT.MM.':'bis')+'" value="'+(f.auto?'':f.to)+'"><button class="btn" title="10 Sekunden zeigen" onclick="act(\'/api/festive?show='+i+'\')">▶</button></div>').join('');
+ $('#feNight').checked=j.night;$('#feNow').textContent=j.now>=0?'Heute aktiv: '+j.items[j.now].name:'Heute ist kein Festtag.'}catch(e){}}
+async function feSave(){const p=new URLSearchParams();document.querySelectorAll('#feList .fe').forEach((_,i)=>{p.append('on'+i,$('#feo'+i).checked?1:0);p.append('f'+i,$('#fef'+i).value.trim());p.append('t'+i,$('#fet'+i).value.trim())});
+ p.append('night',$('#feNight').checked?1:0);try{const j=await (await fetch('/api/festive/set',{method:'POST',body:p})).json();toast(j.ok?'Gespeichert':(j.err||'Fehler'),!j.ok);if(j.ok)feLoad()}catch(e){toast('Fehler',1)}}
 
 // ---- WLAN ----
 async function wfStats(){try{const s=await (await fetch('/api/wifi/stats',{cache:'no-store'})).json();

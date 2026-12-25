@@ -43,6 +43,7 @@ komplett über eine Web-Oberfläche im Heimnetz steuern. Auch Firmware-Updates g
 | **7 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
 | **Wecker** | bis zu 8 Wecker mit Wochentagen, eigenem Gesicht, eigener Melodie, Vibration und Schlummern. Klingelt auch im Ruhemodus. |
 | **Termine** | bis zu 20 Termine, einmalig oder täglich/wöchentlich/monatlich/jährlich (Geburtstage), Erinnerung vorher, eigenes Gesicht und eigene Melodie |
+| **Festtagsgesichter** | neun Gesichter für Weihnachten, Silvester mit Countdown, Ostern, Karneval, Geburtstag …, jeweils nur im eingestellten Zeitraum |
 | **Info-Folien** | Wetter und 3-Tage-Vorhersage (Open-Meteo, ohne API-Key), Spritpreise E5/E10, Uhr, nächste Wecker & Termine, Spruch des Tages, WLAN, IP-Adresse, Firmware |
 | **Spritpreise** | günstigste geöffnete Tankstelle im Umkreis für Super E5 und E10 (Tankerkönig / MTS-K, kostenloser API-Schlüssel) |
 | **Text** | Lauftext (Geschwindigkeit 1–10) oder stehender Text, mit Umlauten, ß, €, ° |
@@ -260,6 +261,28 @@ Info-Folien und Uhr **bleiben offen, bis du doppelt tippst**.
 
 **Wenn ein Wecker klingelt:** **Tippen** oder **Schütteln** = schlummern, **2× tippen** oder **lang drücken** = aus.
 Bei einer **Termin-Erinnerung** reicht einmal Tippen.
+
+### Festtagsgesichter
+
+<img src="docs/img/festtage.png" alt="Weihnachten, Advent, Nikolaus, Silvester, Geburtstag, Valentinstag, Karneval, Ostern, Halloween" width="760">
+
+An besonderen Tagen ersetzt ein eigenes Gesicht das normale Ruhegesicht. Reaktionen auf Tippen und Schütteln bleiben.
+
+| Gesicht | Zeitraum ab Werk |
+|---|---|
+| Geburtstag | Datum selbst eintragen |
+| Silvester & Neujahr | 31.12. bis 1.1., Countdown in der letzten Minute, danach das neue Jahr mit Feuerwerk |
+| Valentinstag | 14.2. |
+| Nikolaus | 6.12. |
+| Karneval | Weiberfastnacht bis Faschingsdienstag (berechnet) |
+| Ostern | Karfreitag bis Ostermontag (berechnet) |
+| Halloween | 31.10. |
+| Weihnachten | 24.12. bis 26.12. |
+| Advent | 1.12. bis 23.12., an jedem Adventssonntag brennt eine Kerze mehr |
+
+Unter **Gesicht → Festtagsgesichter** lässt sich jedes Gesicht abschalten, ansehen (▶) und mit einem eigenen Zeitraum
+versehen, auch über Neujahr hinweg. Bei Überschneidungen gewinnt das weiter oben stehende. Im Ruhemodus bleibt es dunkel;
+für den Jahreswechsel gibt es den Schalter „Jahreswechsel trotz Ruhemodus zeigen“.
 
 ### Vorhersage
 
@@ -494,7 +517,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.15.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.16.0**.
 
 ## Lizenz
 

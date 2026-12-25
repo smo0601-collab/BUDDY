@@ -2,6 +2,15 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.16.0
+
+- **Neu: Festtagsgesichter** für Geburtstag, Silvester und Neujahr, Valentinstag, Nikolaus, Karneval, Ostern, Halloween,
+  Weihnachten und Advent. Sie erscheinen nur in ihrem Zeitraum anstelle des normalen Ruhegesichts.
+- Jeder Zeitraum lässt sich ändern oder abschalten, jedes Gesicht im Dashboard ansehen. Ostern, Karneval und die
+  Adventskerzen werden jedes Jahr selbst berechnet.
+- **Silvester-Countdown** in der letzten Minute, danach das neue Jahr mit Feuerwerk. Auf Wunsch auch im Ruhemodus.
+- Beim automatischen Emotions-Wechsel (Durchlauf) kommt das Festtagsgesicht jedes zweite Mal.
+
 ## v1.15.0
 
 - **Behoben: Hänger nach abgebrochenem Update.** Brach ein WLAN-Update mittendrin ab, blieb PCBuddy im Update-Modus stehen:

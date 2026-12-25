@@ -43,6 +43,10 @@
 // =====================================================================
 //  Typen & globale Zustände
 // =====================================================================
+// ---- Festtagsgesichter ---- (Reihenfolge = Vorrang bei Überschneidungen; wird gespeichert – nur hinten anhängen!)
+enum Fest : uint8_t { F_BIRTHDAY, F_NEWYEAR, F_VALENTINE, F_NICHOLAS, F_CARNIVAL, F_EASTER, F_HALLOWEEN, F_XMAS, F_ADVENT, F_COUNT };
+struct FestCfg { uint8_t on, fm, fd, tm, td; };          // von Monat/Tag bis Monat/Tag, 0 = automatisch
+
 struct Settings {
   String ssid, pass, host, tz, city;
   String ssid2, pass2;               // Ersatz-WLAN (leer = keins)
@@ -73,6 +77,8 @@ struct Settings {
   uint8_t  cycleMode = 0;            // 0 aus, 1 Durchlauf, 2 gelegentlich im Leerlauf
   uint8_t  cycleOrder = 0;           // 0 der Reihe nach, 1 zufällig
   uint8_t  cycleSec = 6;             // Sekunden pro Emotion bzw. Pause im Leerlauf
+  FestCfg  fest[F_COUNT];            // Festtagsgesichter: an/aus und Zeitraum
+  bool     festNight = false;        // Silvester 23:50 bis 0:15 Uhr trotz Ruhemodus anzeigen
   uint32_t emoMask = 0xFFFFFFFF;     // welche Emotionen mitmachen (Bit = Emotion)
   uint8_t mqSpeed = 5;               // Lauftext 1..10
   uint8_t sleepMin = 0;              // 0 = nie
@@ -636,6 +642,7 @@ void handleLog() {
 // =====================================================================
 //  Einstellungen (NVS / Preferences)
 // =====================================================================
+void festSanitize(FestCfg& f);
 void loadSettings() {
   prefs.begin("pcbuddy", false);
   cfg.ssid        = prefs.getString("ssid", "");
@@ -679,6 +686,10 @@ void loadSettings() {
   cfg.cycleOrder  = prefs.getUChar("cycOrder", 0) ? 1 : 0;
   cfg.cycleSec    = constrain(prefs.getUChar("cycSec", 6), 2, 60);
   cfg.emoMask     = prefs.getUInt("emoMask", 0xFFFFFFFF);
+  for (auto& f : cfg.fest) f = {1, 0, 0, 0, 0};
+  { size_t n = prefs.getBytesLength("fest"); if (n && n <= sizeof(cfg.fest) && n % sizeof(FestCfg) == 0) prefs.getBytes("fest", cfg.fest, n); }
+  for (auto& f : cfg.fest) festSanitize(f);
+  cfg.festNight   = prefs.getBool("festNight", false);
   cfg.mqSpeed     = constrain(prefs.getUChar("mqSpeed", 5), 1, 10);
   cfg.sleepMin    = prefs.getUChar("sleepMin", 0);
   cfg.alarmMax    = constrain(prefs.getUChar("alMax", 10), 1, 60);
@@ -739,6 +750,8 @@ void saveSettings() {
   prefs.putUChar("cycOrder", cfg.cycleOrder);
   prefs.putUChar("cycSec", cfg.cycleSec);
   prefs.putUInt("emoMask", cfg.emoMask);
+  prefs.putBytes("fest", cfg.fest, sizeof(cfg.fest));
+  prefs.putBool("festNight", cfg.festNight);
   prefs.putUChar("mqSpeed", cfg.mqSpeed);
   prefs.putUChar("sleepMin", cfg.sleepMin);
   prefs.putUChar("alMax", cfg.alarmMax);
@@ -1084,8 +1097,95 @@ void initDisplay() {
   setPanelLevel(cfg.bright);
 }
 
+// =====================================================================
+//  Festtage – wann welches Gesicht gilt
+// =====================================================================
+const char* const FEST_NAMES[F_COUNT] = {"Geburtstag", "Silvester & Neujahr", "Valentinstag", "Nikolaus", "Karneval", "Ostern", "Halloween", "Weihnachten", "Advent"};
+int8_t   festPrev = -1;                   // Vorschau aus dem Dashboard
+uint32_t festPrevUntil = 0;
+uint32_t festSim = 0;                     // Vorschau des Countdowns: "Mitternacht" bei diesem millis()-Wert
+
+bool leapYear(int y) { return (y % 4 == 0 && y % 100 != 0) || y % 400 == 0; }
+int  monthDays(int y, int m) { static const uint8_t D[12] = {31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31}; return m == 2 && leapYear(y) ? 29 : D[m - 1]; }
+int  yearDay(int y, int m, int day) { int n = day; for (int i = 1; i < m; i++) n += monthDays(y, i); return n; }   // 1 = 1. Januar
+int  weekDay(int y, int m, int day) { static const uint8_t T[12] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4}; if (m < 3) y--; return (y + y / 4 - y / 100 + y / 400 + T[m - 1] + day) % 7; }   // 0 = So
+int  easterDay(int y) {                   // Ostersonntag als Tag im Jahr (gregorianische Osterformel)
+  int a = y % 19, b = y / 100, c = y % 100, h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+  int l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7, m = (a + 11 * h + 22 * l) / 451;
+  int q = h + l - 7 * m + 114;
+  return yearDay(y, q / 31, q % 31 + 1);
+}
+void festSanitize(FestCfg& f) {
+  f.on = f.on ? 1 : 0;
+  auto ok = [](uint8_t m, uint8_t t) { return m >= 1 && m <= 12 && t >= 1 && t <= monthDays(2024, m); };
+  if (!ok(f.fm, f.fd) || !ok(f.tm, f.td)) f.fm = f.fd = f.tm = f.td = 0;
+}
+// Zeitraum als Tage im Jahr; von > bis = geht über Neujahr. false = kein Datum (Geburtstag nicht eingetragen)
+bool festRange(int i, int y, int& a, int& b) {
+  const FestCfg& f = cfg.fest[i];
+  if (f.fm) { a = yearDay(y, f.fm, min<int>(f.fd, monthDays(y, f.fm))); b = yearDay(y, f.tm, min<int>(f.td, monthDays(y, f.tm))); return true; }
+  int e = easterDay(y);
+  switch (i) {
+    case F_NEWYEAR:   a = yearDay(y, 12, 31); b = 1; return true;
+    case F_VALENTINE: a = b = yearDay(y, 2, 14); return true;
+    case F_NICHOLAS:  a = b = yearDay(y, 12, 6); return true;
+    case F_CARNIVAL:  a = e - 52; b = e - 47; return true;                // Weiberfastnacht bis Faschingsdienstag
+    case F_EASTER:    a = e - 2; b = e + 1; return true;                  // Karfreitag bis Ostermontag
+    case F_HALLOWEEN: a = b = yearDay(y, 10, 31); return true;
+    case F_XMAS:      a = yearDay(y, 12, 24); b = yearDay(y, 12, 26); return true;
+    case F_ADVENT:    a = yearDay(y, 12, 1); b = yearDay(y, 12, 23); return true;
+    default: return false;
+  }
+}
+int festFor(int y, int m, int day) {       // welches Gesicht gilt an diesem Tag? -1 = keins
+  int t = yearDay(y, m, day), a, b;
+  for (int i = 0; i < F_COUNT; i++) {
+    if (!cfg.fest[i].on || !festRange(i, y, a, b)) continue;
+    if (a <= b ? (t >= a && t <= b) : (t >= a || t <= b)) return i;
+  }
+  return -1;
+}
+int adventCandles(int y, int m, int day) { // brennende Kerzen: 0 vor dem 1. Advent, sonst 1–4
+  int x = yearDay(y, 12, 24), fourth = x - weekDay(y, 12, 24), t = yearDay(y, m, day);
+  return t < fourth - 21 ? 0 : min(4, 1 + (t - (fourth - 21)) / 7);
+}
+int festToday() {
+  static uint32_t at = 0; static int8_t v = -1;
+  if (at && since(at) < 1000) return v;
+  at = millis() | 1; v = -1;
+  if (timeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); v = festFor(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday); }
+  return v;
+}
+int festNow() {
+  if (festPrev >= 0) { if ((int32_t)(millis() - festPrevUntil) < 0) return festPrev; festPrev = -1; festSim = 0; }
+  return festToday();
+}
+bool festShown() { return mode == M_FACE && emo == E_NEUTRAL && festNow() >= 0; }
+
+// Sekunden bis Mitternacht an Silvester (60 … 1), danach 0 … -59; sonst 999. year = das neue Jahr
+int newYearCount(int& year) {
+  if (!timeValid()) { year = 0; if (!festSim) return 999; }
+  time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+  if (festPrev == F_NEWYEAR && festSim) {
+    int32_t ms = (int32_t)(festSim - millis());
+    year = tm.tm_year + 1901;
+    return ms > 0 ? (ms + 999) / 1000 : ms / 1000;
+  }
+  if (!cfg.fest[F_NEWYEAR].on) return 999;
+  if (tm.tm_mon == 11 && tm.tm_mday == 31 && tm.tm_hour == 23 && tm.tm_min == 59) { year = tm.tm_year + 1901; return max(1, 60 - tm.tm_sec); }
+  if (tm.tm_mon == 0 && tm.tm_mday == 1 && tm.tm_hour == 0 && tm.tm_min == 0) { year = tm.tm_year + 1900; return -min(59, tm.tm_sec); }
+  return 999;
+}
+bool newYearNight() {                      // 23:50 bis 0:15 Uhr, wenn gewünscht
+  if (!cfg.festNight || !cfg.fest[F_NEWYEAR].on || !timeValid()) return false;
+  time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
+  int m = tm.tm_hour * 60 + tm.tm_min;
+  return (tm.tm_mon == 11 && tm.tm_mday == 31 && m >= 1430) || (tm.tm_mon == 0 && tm.tm_mday == 1 && m < 15);
+}
+
 bool quietScheduled() {
   if (!cfg.quietOn || !timeValid() || cfg.quietFrom == cfg.quietTo) return false;
+  if (newYearNight()) return false;
   time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm);
   uint16_t m = tm.tm_hour * 60 + tm.tm_min;
   if (cfg.quietFrom < cfg.quietTo) return m >= cfg.quietFrom && m < cfg.quietTo;
@@ -1220,6 +1320,13 @@ void emoGeom(Emotion e, float& w, float& h, float& y) {
   }
 }
 
+void festGeom(int f, float& w, float& h, float& y) {
+  w = 30; h = 24; y = 9;
+  if (f == F_ADVENT) { w = 34; h = 26; y = -9; }
+  if (f == F_HALLOWEEN) { w = 30; h = 24; y = -6; }
+  if (f == F_VALENTINE) { w = 38; h = 34; y = -3; }
+}
+
 float blinkScale(uint32_t now) {
   if (blinkStart == 0) return 1.0f;
   uint32_t t = now - blinkStart;
@@ -1235,6 +1342,7 @@ void updateFace(uint32_t now) {
 
   float w, h, y;
   if (mode == M_SLEEP) { w = 38; h = 3; y = 10; }
+  else if (festShown()) festGeom(festNow(), w, h, y);
   else emoGeom(emo, w, h, y);
   curW += (w - curW) * 0.3f;
   curH += (h - curH) * 0.3f;
@@ -1268,6 +1376,7 @@ void updateFace(uint32_t now) {
       break;
     default: tgtX = 0; tgtY = 0;
   }
+  if (festShown()) { tgtX = constrain(tgtX, -6.0f, 6.0f); tgtY = constrain(tgtY, -1.0f, 2.0f); }   // Platz für Hüte lassen
   float k = (emo == E_DIZZY || emo == E_LAUGH) ? 0.5f : 0.25f;
   offX += (tgtX - offX) * k;
   offY += (tgtY - offY) * k;
@@ -1415,11 +1524,210 @@ bool drawSpecial(uint32_t now, float lx, float rx, float cy) {
   }
 }
 
+// ---- Festtagsgesichter zeichnen ----
+void festSnow(uint32_t now, int n) {
+  for (int i = 0; i < n; i++) {
+    int y = (int)((now / (45 + (i * 7) % 30) + i * 23) % 68) - 2;
+    int x = (i * 37 + 11) % 128 + (int)(3 * sinf(now / 700.0f + i));
+    if (i % 3 == 0) d->drawBox(x, y, 2, 2); else d->drawPixel(x, y);
+  }
+}
+void festConfetti(uint32_t now, int n) {
+  for (int i = 0; i < n; i++) {
+    int y = (int)((now / (28 + (i * 5) % 20) + i * 29) % 70) - 3;
+    int x = (i * 41 + 7) % 126 + (int)(4 * sinf(now / 300.0f + i * 2));
+    bool fl = ((now / 160) + i) & 1;
+    if (fl) d->drawHLine(x, y, 3); else d->drawVLine(x + 1, y - 1, 3);
+  }
+}
+void festRocket(uint32_t now, int x, int y, int per, int seed) {     // Rakete steigt auf und platzt
+  int t = (int)((now + seed) % per);
+  int n = (int)((now + seed) / per);
+  x += (n * 13) % 15 - 7; y += (n * 7) % 9 - 4;
+  if (t < 500) { int yy = 64 - (64 - y) * t / 500; d->drawVLine(x, yy, 4); return; }
+  if (t > 1500) return;
+  float g = (t - 500) / 1000.0f, R = 3 + 14 * sqrtf(g);
+  for (int i = 0; i < 12; i++) {
+    float a = i * PI / 6 + seed, q = (i & 1) ? R : R * 0.65f;
+    int px = x + (int)(cosf(a) * q), py = y + (int)(sinf(a) * q + 4 * g * g);
+    if (g < 0.45f) d->drawLine(x + (int)(cosf(a) * q * 0.6f), y + (int)(sinf(a) * q * 0.6f), px, py);
+    else if (g < 0.75f) d->drawBox(px, py, 2, 2);
+    else if ((i + t / 60) & 1) d->drawPixel(px, py);
+  }
+}
+void festSmile(int x, int y, int w) {
+  for (int k = 0; k < 2; k++) d->drawEllipse(x, y - k, w, 4, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
+}
+void festEyes(float lx, float rx, float cy, float bl, bool happy) {
+  float h = max(2.0f, curH * bl);
+  drawEyeBox(lx, cy, curW, h); drawEyeBox(rx, cy, curW, h);
+  if (happy && bl > 0.5f) { cutHappy(lx, cy, curW, h); cutHappy(rx, cy, curW, h); }
+}
+void festCentered(const char* s, int y) { d->drawStr((128 - d->getStrWidth(s)) / 2, y, s); }
+
+void drawFest(int f, uint32_t now, float lx, float rx, float cy, float bl) {
+  int cx = 64 + (int)offX, oy = (int)offY;
+  switch (f) {
+    case F_XMAS: {
+      festSnow(now, 26);
+      int sw = (int)(2 * sinf(now / 500.0f));             // Bommel schwingt
+      d->setDrawColor(0); d->drawTriangle(cx - 31, 21 + oy, cx + 33, 21 + oy, cx + 12, -6 + oy); d->setDrawColor(1);
+      d->drawTriangle(cx - 27, 17 + oy, cx + 28, 17 + oy, cx + 8, -1 + oy);
+      d->drawTriangle(cx + 6, 0 + oy, cx + 26, 16 + oy, cx + 39 + sw, 10 + oy);
+      d->setDrawColor(0); d->drawDisc(cx + 41 + sw, 13 + oy, 6); d->drawRBox(cx - 34, 16 + oy, 68, 9, 3); d->setDrawColor(1);
+      d->drawDisc(cx + 41 + sw, 13 + oy, 4);
+      d->drawRBox(cx - 32, 18 + oy, 64, 6, 2);
+      festEyes(lx, rx, cy, bl, true);
+      festSmile(cx, 54 + oy, 8);
+      break;
+    }
+    case F_NICHOLAS: {
+      festSnow(now, 20);
+      d->setDrawColor(0); d->drawBox(cx - 18, 0, 37, 26); d->setDrawColor(1);
+      d->drawTriangle(cx - 16, 12 + oy, cx + 17, 12 + oy, cx, -2 + oy);          // Bischofsmütze
+      d->drawBox(cx - 16, 12 + oy, 33, 11);
+      d->setDrawColor(0); d->drawBox(cx - 1, 4 + oy, 3, 13); d->drawBox(cx - 5, 8 + oy, 11, 3); d->drawHLine(cx - 16, 19 + oy, 33); d->setDrawColor(1);
+      festEyes(lx, rx, cy, bl, true);
+      d->drawFilledEllipse(cx, 49 + oy, 21, 14, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);   // Bart
+      d->setDrawColor(0);
+      for (int k = -1; k <= 1; k++) d->drawLine(cx + k * 8, 58 + oy, cx + k * 6, 63);
+      d->drawFilledEllipse(cx - 8, 49 + oy, 10, 5); d->drawFilledEllipse(cx + 8, 49 + oy, 10, 5);
+      d->setDrawColor(1);
+      d->drawFilledEllipse(cx - 7, 49 + oy, 8, 3); d->drawFilledEllipse(cx + 7, 49 + oy, 8, 3);     // Schnurrbart
+      break;
+    }
+    case F_ADVENT: {
+      int n = 4;
+      if (festPrev != F_ADVENT && timeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); n = adventCandles(tm.tm_year + 1900, tm.tm_mon + 1, tm.tm_mday); }
+      festEyes(lx, rx, cy, bl, false);
+      for (int i = 0; i < 4; i++) {
+        int x = 22 + i * 28;
+        d->drawBox(x - 3, 50, 7, 10);
+        if (i < n) {
+          int fl = (int)(1.6f * sinf(now / 90.0f + i * 2.1f));
+          d->drawDisc(x, 45, 2); d->drawTriangle(x - 2, 45, x + 3, 45, x + fl, 38);
+        } else d->drawVLine(x, 47, 3);
+      }
+      d->drawHLine(8, 61, 112);
+      for (int x = 9; x < 120; x += 4) { d->drawPixel(x, 60); d->drawPixel(x + 1, 62); d->drawPixel(x + 2, 63); }   // Tannengrün
+      break;
+    }
+    case F_NEWYEAR: {
+      int year = 0, c = newYearCount(year);
+      char b[12];
+      festRocket(now, 18, 16, 2300, 0); festRocket(now, 110, 14, 2700, 1100);
+      if (c <= 60 && c >= 1 && c <= 10) {
+        snprintf(b, sizeof(b), "%d", c);
+        d->setFont(u8g2_font_logisoso42_tn);
+        int w = d->getStrWidth(b);
+        d->setDrawColor(0); d->drawBox(64 - w / 2 - 4, 8, w + 8, 48); d->setDrawColor(1);
+        festCentered(b, 53);
+        break;
+      }
+      if (c <= 0) {                                        // Mitternacht: eine Minute lang das neue Jahr
+        festRocket(now, 40, 12, 1900, 700); festRocket(now, 88, 10, 2100, 1500);
+        snprintf(b, sizeof(b), "%d", year);
+        d->setFont(u8g2_font_logisoso28_tn);
+        int w = d->getStrWidth(b);
+        d->setDrawColor(0); d->drawBox(64 - w / 2 - 3, 21, w + 6, 32); d->setDrawColor(1);
+        festCentered(b, 51);
+        d->setFont(u8g2_font_helvB08_tf);
+        festCentered("Frohes neues Jahr!", 63);
+        break;
+      }
+      d->setDrawColor(0); d->drawBox(cx - 17, 0, 35, 22); d->drawBox(cx - 27, 19 + oy, 55, 7); d->setDrawColor(1);
+      d->drawBox(cx - 14, 1 + oy, 29, 19); d->drawRBox(cx - 24, 20 + oy, 49, 4, 1);          // Zylinder
+      d->setDrawColor(0); d->drawBox(cx - 14, 14 + oy, 29, 3); d->setDrawColor(1);
+      festEyes(lx, rx, cy, bl, true);
+      if (c <= 60) { snprintf(b, sizeof(b), "0:%02d", c % 60); if (c == 60) strcpy(b, "1:00"); d->setFont(u8g2_font_helvB10_tf); festCentered(b, 63); }
+      else festSmile(cx, 54 + oy, 9);
+      break;
+    }
+    case F_BIRTHDAY: {
+      festConfetti(now, 24);
+      d->setDrawColor(0); d->drawTriangle(cx - 19, 25 + oy, cx + 20, 25 + oy, cx, -4 + oy); d->setDrawColor(1);
+      d->drawTriangle(cx - 15, 24 + oy, cx + 16, 24 + oy, cx, 6 + oy);                        // Partyhut
+      d->setDrawColor(0); for (int k = 0; k < 2; k++) for (int t = 0; t < 2; t++) d->drawLine(cx - 16, 19 + k * 7 + t + oy, cx + 16, 13 + k * 7 + t + oy); d->setDrawColor(1);
+      d->setDrawColor(0); d->drawDisc(cx, 6 + oy, 6); d->setDrawColor(1);
+      drawStar(cx, 5 + oy, 6, now / 900.0f);
+      festEyes(lx, rx, cy, bl, true);
+      d->drawFilledEllipse(cx, 52 + oy, 9, 9, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
+      d->setDrawColor(0); d->drawFilledEllipse(cx, 60 + oy, 4, 2); d->setDrawColor(1);
+      break;
+    }
+    case F_VALENTINE: {
+      for (int i = 0; i < 6; i++) {                        // aufsteigende Herzen am Rand
+        int y = 70 - (int)((now / (38 + i * 5) + i * 31) % 80);
+        int x = (i & 1 ? 120 : 7) + (int)(3 * sinf(now / 400.0f + i * 2));
+        drawHeart(x, y, i % 3 ? 3 : 5);
+      }
+      d->setDrawColor(0); d->drawBox((int)(lx - curW / 2) - 2, 6, (int)(rx - lx + curW) + 4, 44); d->setDrawColor(1);
+      festEyes(lx, rx, cy, bl, false);
+      if (bl > 0.6f) {                                     // Herz-Pupillen, leicht pochend
+        float s = 10.0f * (1.0f + 0.14f * sinf(now / 200.0f));
+        d->setDrawColor(0); drawHeart(lx, cy, s); drawHeart(rx, cy, s); d->setDrawColor(1);
+      }
+      festSmile(cx, 54 + oy, 10);
+      break;
+    }
+    case F_CARNIVAL: {
+      festConfetti(now, 22);
+      d->setDrawColor(0); d->drawBox(cx - 34, 0, 69, 25); d->setDrawColor(1);
+      int j = (int)(1.5f * sinf(now / 220.0f));
+      d->drawTriangle(cx - 22, 20 + oy, cx - 6, 20 + oy, cx - 31, 5 + oy + j);               // Narrenkappe mit Schellen
+      d->drawTriangle(cx + 6, 20 + oy, cx + 23, 20 + oy, cx + 31, 5 + oy - j);
+      d->drawTriangle(cx - 9, 20 + oy, cx + 10, 20 + oy, cx + j, 3 + oy);
+      d->drawCircle(cx - 32, 5 + oy + j, 3); d->drawCircle(cx + 32, 5 + oy - j, 3); d->drawDisc(cx + j, 3 + oy, 3);
+      d->drawRBox(cx - 24, 20 + oy, 49, 4, 1);
+      festEyes(lx, rx, cy, bl, false);
+      if (bl > 0.6f) {                                     // Clown-Augen mit Stern
+        d->setDrawColor(0); drawStar(lx, cy + 1, 8, 0); drawStar(rx, cy + 1, 8, 0); d->setDrawColor(1);
+      }
+      d->drawDisc(cx, 48 + oy, 5); d->setDrawColor(0); d->drawPixel(cx - 2, 46 + oy); d->drawPixel(cx - 1, 45 + oy); d->setDrawColor(1);
+      festSmile(cx, 57 + oy, 15);
+      break;
+    }
+    case F_EASTER: {
+      float tw = (now % 3800) < 500 ? 3 * sinf((now % 3800) / 500.0f * 2 * PI) : 0;           // Ohrzucken
+      d->drawFilledEllipse(cx - 17, 12 + oy, 7, 14); d->drawFilledEllipse(cx + 17 + (int)tw, 12 + oy, 7, 14);
+      d->setDrawColor(0);
+      d->drawFilledEllipse(cx - 17, 14 + oy, 3, 9); d->drawFilledEllipse(cx + 17 + (int)tw, 14 + oy, 3, 9);
+      d->drawBox((int)(lx - curW / 2) - 2, (int)(cy - curH / 2) - 2, (int)(rx - lx + curW) + 4, (int)curH + 4);
+      d->setDrawColor(1);
+      festEyes(lx, rx, cy, bl, false);
+      d->drawTriangle(cx - 4, 47 + oy, cx + 5, 47 + oy, cx, 52 + oy);                         // Nase, Schnute, Zähne
+      d->drawLine(cx, 52 + oy, cx - 5, 56 + oy); d->drawLine(cx, 52 + oy, cx + 5, 56 + oy);
+      d->drawFrame(cx - 4, 57 + oy, 5, 6); d->drawFrame(cx, 57 + oy, 5, 6);
+      for (int g = -1; g <= 1; g += 2) for (int k = 0; k < 2; k++) d->drawLine(cx + g * 12, 55 + k * 3 + oy, cx + g * 26, 54 + k * 6 + oy);
+      break;
+    }
+    case F_HALLOWEEN: {
+      for (int i = 0; i < 2; i++) {                        // Fledermäuse
+        int x = (int)((now / (22 + i * 9) + i * 70) % 160) - 16; if (i) x = 127 - x;
+        int y = 5 + i * 3 + (int)(3 * sinf(now / 260.0f + i)), wg = ((now / 130) + i) & 1 ? -3 : 3;
+        d->drawBox(x - 1, y - 1, 3, 3); d->drawTriangle(x - 1, y - 1, x - 1, y + 2, x - 8, y + wg); d->drawTriangle(x + 1, y - 1, x + 1, y + 2, x + 8, y + wg);
+      }
+      int h = (int)(curH * max(0.12f, bl)), y1 = (int)(cy + curH / 2), hw = (int)(curW / 2);
+      int gl = ((now / 90) % 11 == 0) ? 1 : 0;             // flackerndes Kerzenlicht
+      d->drawTriangle((int)lx - hw + gl, y1, (int)lx + hw - gl, y1, (int)lx + 5, y1 - h);
+      d->drawTriangle((int)rx - hw + gl, y1, (int)rx + hw - gl, y1, (int)rx - 5, y1 - h);
+      d->drawTriangle(cx - 4, 43 + oy, cx + 5, 43 + oy, cx, 37 + oy);
+      d->drawFilledEllipse(cx, 45 + oy, 38, 16, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
+      d->setDrawColor(0);
+      d->drawFilledEllipse(cx, 42 + oy, 40, 8, U8G2_DRAW_LOWER_LEFT | U8G2_DRAW_LOWER_RIGHT);
+      d->drawBox(cx - 17, 44 + oy, 7, 11); d->drawBox(cx + 11, 44 + oy, 7, 11); d->drawBox(cx - 3, 56 + oy, 7, 8);   // Zahnlücken
+      d->setDrawColor(1);
+      break;
+    }
+  }
+}
+
 void drawFace(uint32_t now) {
   const float GAP = 52;
   float lx = 64 - GAP / 2 + offX, rx = 64 + GAP / 2 + offX;
   float cy = 30 + offY + curY;
   float bl = blinkScale(now);
+  if (festShown()) { drawFest(festNow(), now, lx, rx, cy, bl); return; }
 
   if (!(mode == M_FACE && drawSpecial(now, lx, rx, cy))) {
     float w = curW, h = max(2.0f, curH * bl);
@@ -4031,8 +4339,31 @@ int nextCycleEmotion() {
   return -1;
 }
 
+const Note SND_NEWYEAR[] = {{1047, 110}, {1319, 110}, {1568, 110}, {2093, 260}, {0, 60}, {1568, 110}, {2093, 420}};
+void festLoop() {
+  static int last = 999; static int8_t logged = -1; static bool night = false;
+  int f = festToday();
+  if (f != logged) { logged = f; if (f >= 0) plog("[Festtag] %s: Gesicht aktiv", FEST_NAMES[f]); else plog("[Festtag] vorbei"); }
+  bool n = newYearNight();
+  if (n && !night && mode == M_SLEEP && !quietScreen) setEmotion(E_NEUTRAL, 0, false);     // zum Jahreswechsel wach sein
+  night = n;
+  int yr, c = newYearCount(yr);
+  if (c <= 0 && last > 0 && last != 999 && !quietNow && mode == M_FACE) { playNotes(SND_NEWYEAR, 7); vibrate(300); }
+  last = c;
+}
+
+void festShow(int f, uint32_t ms, bool count) {         // Vorschau
+  if (quietScreen || mode != M_FACE) quietScreen = false;
+  festPrev = f; festPrevUntil = millis() + ms;
+  festSim = count ? millis() + 13000 : 0;
+  setEmotion(E_NEUTRAL, ms);
+}
+
 void emoCycleLoop() {
   if (!cfg.cycleMode || quietNow || mode != M_FACE) return;
+  int yr;
+  if (newYearCount(yr) != 999) { if (cycleSet && emo != E_NEUTRAL) setEmotion(E_NEUTRAL, 0, false); return; }   // Countdown nicht stören
+  if (festPrev >= 0 && festNow() >= 0) return;
   uint32_t per = cfg.cycleSec * 1000UL;
   if (cfg.cycleMode == 1) {                              // Durchlauf: eine nach der anderen
     if (!cycleSet && emo != E_NEUTRAL) return;           // manuell gewählte Emotion erst ablaufen lassen
@@ -4042,6 +4373,14 @@ void emoCycleLoop() {
     if (emo != E_NEUTRAL || emoUntil) return;
     if (since(lastActivity) < per || (cycleLast && since(cycleLast) < per + 4000)) return;
   }
+  static bool festTurn = false;
+  if (cfg.cycleMode == 1 && festNow() >= 0 && !festTurn) {   // an Festtagen jedes zweite Mal das Festtagsgesicht
+    festTurn = true; cycleLast = millis();
+    setEmotion(E_NEUTRAL, per + 400, false);
+    cycleSet = true;
+    return;
+  }
+  festTurn = false;
   int e = nextCycleEmotion();
   if (e < 0) return;
   cycleIdx = e;
@@ -4608,6 +4947,7 @@ void handleStatus() {
   j += ",\"rssi\":" + String(wifiOk() ? WiFi.RSSI() : 0);
   j += ",\"mode\":\"" + String(MODE_NAMES[mode]) + "\"";
   j += ",\"emotion\":\"" + String(EMO_NAMES[emo]) + "\"";
+  j += ",\"festive\":\"" + String(festShown() ? FEST_NAMES[festNow()] : "") + "\"";
   j += ",\"portal\":" + String(portalActive ? "true" : "false");
   j += ",\"quiet\":" + String(quietNow ? "true" : "false");
   j += ",\"quiet_mode\":\"" + String(quietOverride < 0 ? "auto" : quietOverride ? "on" : "off") + "\"";
@@ -5005,6 +5345,58 @@ void handleRestore() {
   restartAt = millis() + 1200;
 }
 
+// ---- API: Festtagsgesichter ----
+String festDate(int y, int yd) {                         // Tag im Jahr -> "TT.MM."
+  int m = 1; while (m < 12 && yd > monthDays(y, m)) { yd -= monthDays(y, m); m++; }
+  char b[24]; snprintf(b, sizeof(b), "%02d.%02d.", yd, m); return b;
+}
+void handleFestive() {                                   // Liste; mit show=Nr Vorschau (count=1: Silvester-Countdown)
+  if (server.hasArg("show")) {
+    int f = server.arg("show").toInt();
+    if (!isDigit(server.arg("show")[0]) || f >= F_COUNT) { sendJson("{\"ok\":false,\"err\":\"unbekannt\"}", 400); return; }
+    if (ringing()) { sendJson("{\"ok\":false,\"err\":\"Wecker klingelt gerade\"}", 409); return; }
+    bool cnt = f == F_NEWYEAR && server.arg("count") == "1";
+    festShow(f, cnt ? 25000 : 10000, cnt);
+    sendOk(); return;
+  }
+  int y = 2026;
+  if (timeValid()) { time_t t = time(nullptr); struct tm tm; localtime_r(&t, &tm); y = tm.tm_year + 1900; }
+  String j; j.reserve(1200);
+  j = "{\"ok\":true,\"year\":" + String(y) + ",\"now\":" + String(festToday()) + ",\"night\":" + String(cfg.festNight ? "true" : "false") + ",\"items\":[";
+  for (int i = 0; i < F_COUNT; i++) {
+    int a, b; bool has = festRange(i, y, a, b);
+    if (i) j += ",";
+    j += "{\"name\":\"" + String(FEST_NAMES[i]) + "\",\"on\":" + String(cfg.fest[i].on ? "true" : "false") + ",\"auto\":" + String(cfg.fest[i].fm ? "false" : "true");
+    j += ",\"from\":\"" + (has ? festDate(y, a) : String("")) + "\",\"to\":\"" + (has ? festDate(y, b) : String("")) + "\"}";
+  }
+  j += "]}";
+  sendJson(j);
+}
+bool festParse(String s, uint8_t& m, uint8_t& t) {       // "24.12." oder "24.12"
+  int a = 0, b = 0; char rest = 0, more = 0;
+  int n = sscanf(s.c_str(), "%d.%d%c%c", &a, &b, &rest, &more);
+  if (n < 2 || n > 3 || (n == 3 && rest != '.') || b < 1 || b > 12 || a < 1 || a > monthDays(2024, b)) return false;
+  m = b; t = a; return true;
+}
+void handleFestiveSet() {                                // on0..8, f0..8, t0..8 (beide leer = automatisch), night
+  FestCfg n[F_COUNT]; memcpy(n, cfg.fest, sizeof(n));
+  for (int i = 0; i < F_COUNT; i++) {
+    String k(i);
+    if (server.hasArg("on" + k)) n[i].on = server.arg("on" + k) == "1";
+    if (!server.hasArg("f" + k) && !server.hasArg("t" + k)) continue;
+    String a = server.arg("f" + k), b = server.arg("t" + k); a.trim(); b.trim();
+    if (!a.length() && !b.length()) { n[i].fm = n[i].fd = n[i].tm = n[i].td = 0; continue; }
+    if (!b.length()) b = a;                              // nur ein Tag
+    if (!festParse(a, n[i].fm, n[i].fd) || !festParse(b, n[i].tm, n[i].td)) {
+      sendJson("{\"ok\":false,\"err\":\"" + String(FEST_NAMES[i]) + ": Datum bitte als TT.MM. eingeben\"}", 400); return;
+    }
+  }
+  memcpy(cfg.fest, n, sizeof(n));
+  if (server.hasArg("night")) cfg.festNight = server.arg("night") == "1";
+  saveSettings();
+  sendOk();
+}
+
 // ---- API: Wecker & Termine ----
 int argEmotion(int def) {
   if (!server.hasArg("emo")) return def;
@@ -5181,6 +5573,8 @@ void setupServer() {
     setEmotion((Emotion)e, argMs(10000));
     sendOk();
   });
+  webOn("/api/festive", handleFestive);
+  webOwn("/api/festive/set", HTTP_POST, handleFestiveSet);
   webOn("/api/tap",    []() { gestureTap(); sendOk(); });
   webOn("/api/shake",  []() { onShake(); sendOk(); });
   webOn("/api/rock",   []() { onRock(); sendOk(); });
@@ -5591,10 +5985,11 @@ void loop() {
     case M_FACE:
       emoCycleLoop();
       if (quietNow && cfg.quietDisp > 0 && !emoUntil && since(lastActivity) > 20000) enterQuietScreen();
-      else if (!quietNow && cfg.sleepMin && emo == E_NEUTRAL && since(lastActivity) > cfg.sleepMin * 60000UL) enterSleep();
+      else if (!quietNow && cfg.sleepMin && !newYearNight() && emo == E_NEUTRAL && since(lastActivity) > cfg.sleepMin * 60000UL) enterSleep();
       break;
     default: break;
   }
+  festLoop();
   planLoop();
   spruchLoop();
   { static bool tLogged = false; if (!tLogged && timeValid()) { tLogged = true; plog("[Zeit] Uhrzeit synchronisiert"); } }
