@@ -152,15 +152,18 @@ struct LogEntry { uint32_t t; uint32_t up; uint16_t boot; uint8_t lvl; char m[LO
 struct LogBuf   { uint32_t magic; uint16_t head, count, boot; LogEntry e[LOG_N]; };
 // Fehlerprotokoll: Warnungen + Fehler, im Flash (übersteht auch Strom weg)
 #define ERR_N   30
-#define ERR_LEN 64
-struct ErrEntry { uint32_t t; uint32_t up; uint16_t boot; uint16_t count; uint8_t lvl; char m[ERR_LEN]; };
+#define ERR_LEN 80
+struct ErrEntryV1 { uint32_t t; uint32_t up; uint16_t boot; uint16_t count; uint8_t lvl; char m[64]; };          // bis v1.16.0
+struct ErrStoreV1 { uint16_t ver, head, count, pad; uint32_t crash, wdt, brown, wifi; ErrEntryV1 e[ERR_N]; };
+struct ErrEntry { uint32_t t, first, up; uint16_t boot, count, heapKb; uint8_t lvl, mode; int8_t rssi; char m[ERR_LEN]; };   // mode 255 = unbekannt
 struct ErrStore { uint16_t ver, head, count, pad; uint32_t crash, wdt, brown, wifi; ErrEntry e[ERR_N]; };
 // ---- Spritpreise ----
 #define FUEL_MAX_ST 12
 struct FuelStation { char name[28]; float dist, e5, e10; bool open; };   // Preis 0 = nicht verfügbar
 struct FuelBest    { float price, dist; char name[28]; };
 struct FuelData    { bool valid; uint32_t at; uint8_t total, open, n; FuelBest e5, e10; FuelStation st[FUEL_MAX_ST]; char err[64]; };
-struct CrashCtx { uint32_t magic, up, heapMin, heapNow; uint8_t mode; char last[48]; };   // was zuletzt los war (RTC)
+#define CRASH_BT 12
+struct CrashCtx { uint32_t magic, up, heapMin, heapNow; uint8_t mode, step, bg, panic, btN; char last[72], uri[32], reason[40]; uint32_t pc, bt[CRASH_BT]; };   // was zuletzt los war (RTC)
 
 Settings    cfg;
 Preferences prefs;
@@ -207,6 +210,7 @@ Mode     msgReturn = M_FACE;   // wohin nach der Meldung (Info/Uhr bleiben erhal
 
 // ---- Lauftext ----
 String   mqText;
+extern int8_t mqEmo;
 int8_t   mqReturn = -1;                 // nach dem Lauftext zurück zu dieser Anzeige (-1 = Gesicht)
 bool     mqLoop = false;
 float    mqPos = 128;
@@ -361,7 +365,8 @@ RTC_NOINIT_ATTR LogBuf   logRing;
 RTC_NOINIT_ATTR CrashCtx crashCtx;
 portMUX_TYPE logMux = portMUX_INITIALIZER_UNLOCKED;
 #define LOG_MAGIC   0x50424C32
-#define CRASH_MAGIC 0x43524153
+#define CRASH_MAGIC 0x43524154
+int8_t ctxRssi = 0;                        // Signal für den Kontext von Fehlern (0 = keine Verbindung)
 ErrStore errs;
 bool     errDirty = false;
 uint32_t errSavedAt = 0;
@@ -371,17 +376,36 @@ void errLoad() {
   Preferences p;
   memset(&errs, 0, sizeof(errs));
   if (p.begin("pcberr", false)) {
-    if (p.getBytesLength("st") == sizeof(errs)) p.getBytes("st", &errs, sizeof(errs));
+    size_t n = p.getBytesLength("st");
+    if (n == sizeof(errs)) p.getBytes("st", &errs, sizeof(errs));
+    else if (n == sizeof(ErrStoreV1)) {                 // Einträge der alten Version übernehmen
+      ErrStoreV1* o = (ErrStoreV1*)malloc(sizeof(ErrStoreV1));
+      if (o) {
+        p.getBytes("st", o, sizeof(*o));
+        if (o->ver == 1 && o->head < ERR_N && o->count <= ERR_N) {
+          errs.ver = 2; errs.head = o->head; errs.count = o->count;
+          errs.crash = o->crash; errs.wdt = o->wdt; errs.brown = o->brown; errs.wifi = o->wifi;
+          for (int i = 0; i < ERR_N; i++) {
+            ErrEntry& e = errs.e[i]; const ErrEntryV1& q = o->e[i];
+            e.t = e.first = q.t; e.up = q.up; e.boot = q.boot; e.count = q.count; e.lvl = q.lvl; e.mode = 255;
+            memcpy(e.m, q.m, sizeof(q.m)); e.m[sizeof(q.m) - 1] = 0;
+          }
+        }
+        free(o);
+      }
+    }
     p.end();
   }
-  if (errs.ver != 1 || errs.head >= ERR_N || errs.count > ERR_N) { memset(&errs, 0, sizeof(errs)); errs.ver = 1; }
+  if (errs.ver != 2 || errs.head >= ERR_N || errs.count > ERR_N) { memset(&errs, 0, sizeof(errs)); errs.ver = 2; }
 }
 
 void errSave() {
   ErrStore copy;
   portENTER_CRITICAL(&logMux); copy = errs; errDirty = false; portEXIT_CRITICAL(&logMux);
   Preferences p;
-  if (p.begin("pcberr", false)) { p.putBytes("st", &copy, sizeof(copy)); p.end(); }
+  bool ok = false;
+  if (p.begin("pcberr", false)) { ok = p.putBytes("st", &copy, sizeof(copy)) == sizeof(copy); p.end(); }
+  if (!ok) { static bool told = false; if (!told) { told = true; Serial.println("FEHLER [Speicher] Fehlerprotokoll nicht gesichert"); } }
   errSavedAt = millis();
 }
 
@@ -417,10 +441,12 @@ void errAdd(uint8_t lvl, const char* msg, uint32_t t) {
     e = &errs.e[errs.head];
     memset(e, 0, sizeof(*e));
     e->count = 1;
+    e->first = t;
     errs.head = (errs.head + 1) % ERR_N;
     if (errs.count < ERR_N) errs.count++;
   }
   e->t = t; e->up = millis(); e->boot = logRing.boot; e->lvl = max(e->lvl, lvl);
+  e->mode = (uint8_t)mode; e->rssi = ctxRssi; e->heapKb = (uint16_t)(crashCtx.heapNow / 1024);     // was gerade los war
   size_t n = strlen(msg);
   if (n > ERR_LEN - 1) { n = ERR_LEN - 1; while (n > 0 && ((uint8_t)msg[n] & 0xC0) == 0x80) n--; }
   memcpy(e->m, msg, n); e->m[n] = 0;
@@ -466,8 +492,8 @@ const char* resetReasonText() {
     case ESP_RST_POWERON:   return "Einschalten";
     case ESP_RST_SW:        return "Neustart (Software/Update)";
     case ESP_RST_PANIC:     return "Absturz";
-    case ESP_RST_INT_WDT:
-    case ESP_RST_TASK_WDT:
+    case ESP_RST_INT_WDT:   return "Watchdog (System blockiert)";
+    case ESP_RST_TASK_WDT:  return "Watchdog (Programm hing)";
     case ESP_RST_WDT:       return "Watchdog";
     case ESP_RST_BROWNOUT:  return "Spannungseinbruch (Brownout)";
     case ESP_RST_DEEPSLEEP: return "Aufwachen";
@@ -485,6 +511,31 @@ String durText(uint32_t sec) {
   return b;
 }
 
+// Wo ist das Programm gerade? Steht nach Absturz oder Hänger im Fehlerprotokoll.
+enum Step : uint8_t { ST_START, ST_WEB, ST_OTA, ST_INPUT, ST_SOUND, ST_OLED, ST_WIFI, ST_LOGIC, ST_PLAN, ST_DRAW, ST_COUNT };
+const char* const STEP_NAMES[ST_COUNT] = {"Start", "Webseite", "Arduino-OTA", "Touch/Tilt", "Ton/Vibration", "Display-Prüfung", "WLAN", "Ablauf", "Wecker/Termine/Spruch", "Bild zeichnen"};
+void stepTo(uint8_t st) {                                // meldet auch Schritte, die ungewöhnlich lange dauern
+  static uint32_t at = 0, told = 0;
+  uint32_t now = millis(), dur = at ? now - at : 0;
+  uint8_t old = crashCtx.step;
+  at = now; crashCtx.step = st;
+  if (dur < 2500 || mode == M_UPDATE || (told && since(told) < 60000) || old >= ST_COUNT) return;
+  told = now;
+  pwarn("[Hänger] %s%s%s brauchte %lu ms", STEP_NAMES[old], old == ST_WEB ? " " : "", old == ST_WEB ? crashCtx.uri : "", (unsigned long)dur);
+}
+
+// Läuft im Absturz selbst: nur in den RTC-Speicher schreiben, sonst nichts
+void IRAM_ATTR panicNote(arduino_panic_info_t* in, void*) {
+  crashCtx.panic = 1;
+  crashCtx.pc = (uint32_t)in->pc;
+  int i = 0;
+  if (in->reason) for (; i < (int)sizeof(crashCtx.reason) - 1 && in->reason[i]; i++) crashCtx.reason[i] = in->reason[i];
+  crashCtx.reason[i] = 0;
+  uint8_t n = 0;
+  for (unsigned k = 1; k < in->backtrace_len && k < 60 && n < CRASH_BT; k++) crashCtx.bt[n++] = in->backtrace[k];   // [0] ist der Stapelzeiger
+  crashCtx.btN = n;
+}
+
 // beim Start: Startgrund protokollieren, bei Absturz/Watchdog/Brownout mit Umgebung als Fehler
 void logBoot() {
   esp_reset_reason_t r = esp_reset_reason();
@@ -498,14 +549,25 @@ void logBoot() {
   else {
     perr("[Start] PCBuddy v" FW_VERSION " - %s", resetReasonText());
     if (before.magic == CRASH_MAGIC) {
+      before.uri[sizeof(before.uri) - 1] = 0; before.reason[sizeof(before.reason) - 1] = 0;
       uint8_t m = before.mode < (sizeof(MODE_NAMES) / sizeof(MODE_NAMES[0])) ? before.mode : 0;
+      if (before.panic) perr("[Absturz] Ursache: %s, Adresse %08lx", before.reason[0] ? before.reason : "Abbruch/Watchdog", (unsigned long)before.pc);
+      perr("[Absturz] bei: %s%s%s%s", STEP_NAMES[min<uint8_t>(before.step, ST_COUNT - 1)], before.step == ST_WEB && before.uri[0] ? " " : "",
+           before.step == ST_WEB ? before.uri : "", before.bg == 1 ? ", Wetterabruf lief" : before.bg == 2 ? ", Spritabruf lief" : "");
       perr("[Absturz] zuvor: %s, Laufzeit %s, frei %lu KB (min. %lu KB)", MODE_NAMES[m], durText(before.up / 1000).c_str(),
            (unsigned long)(before.heapNow / 1024), (unsigned long)(before.heapMin / 1024));
       if (before.last[0]) perr("[Absturz] letzte Meldung: %s", before.last);
+      for (int k = 0; before.panic && k < 2; k++) {      // Aufrufkette: damit lässt sich die Stelle im Programm finden
+        char b[60] = ""; int n = 0;
+        for (int i = k * 6; i < (k + 1) * 6 && i < min<int>(before.btN, CRASH_BT); i++) n += snprintf(b + n, sizeof(b) - n, " %08lx", (unsigned long)before.bt[i]);
+        if (n) perr("[Absturz] Adressen %c:%s", 'A' + k, b);
+      }
     }
   }
   memset(&crashCtx, 0, sizeof(crashCtx));
   crashCtx.magic = CRASH_MAGIC;
+  crashCtx.mode = 255;
+  set_arduino_panic_handler(panicNote, nullptr);
   if (bad) errSave();                                   // sofort sichern – falls gleich wieder etwas passiert
 }
 
@@ -560,12 +622,13 @@ void logLoop() {
   if (since(lastCtx) >= 1000) {
     lastCtx = millis();
     crashCtx.up = millis(); crashCtx.mode = (uint8_t)mode;
+    ctxRssi = wifiOk() ? (int8_t)max<int>(-127, WiFi.RSSI()) : 0;
     crashCtx.heapNow = ESP.getFreeHeap(); crashCtx.heapMin = ESP.getMinFreeHeap();
   }
   if (since(lastHeap) >= 10000) {
     lastHeap = millis();
     uint32_t fr = ESP.getFreeHeap();
-    if (!heapWarned && fr < 25000) { heapWarned = true; pwarn("[Speicher] nur noch %lu KB frei", (unsigned long)(fr / 1024)); }
+    if (!heapWarned && fr < 25000) { heapWarned = true; pwarn("[Speicher] nur noch %lu KB frei, größter Block %lu KB", (unsigned long)(fr / 1024), (unsigned long)(ESP.getMaxAllocHeap() / 1024)); }
     if (heapWarned && fr > 40000) heapWarned = false;
   }
   if (!timesFixed && timeValid()) {                    // Einträge vor dem Uhrzeit-Abgleich bekommen ihre Uhrzeit
@@ -573,7 +636,7 @@ void logLoop() {
     uint32_t now = (uint32_t)time(nullptr), ms = millis();
     portENTER_CRITICAL(&logMux);
     for (int i = 0; i < LOG_N; i++) { LogEntry& e = logRing.e[i]; if (e.boot == logRing.boot && !e.t) e.t = now - (ms - e.up) / 1000; }
-    for (int i = 0; i < ERR_N; i++) { ErrEntry& e = errs.e[i]; if (e.boot == logRing.boot && !e.t && e.count) { e.t = now - (ms - e.up) / 1000; errDirty = true; } }
+    for (int i = 0; i < ERR_N; i++) { ErrEntry& e = errs.e[i]; if (e.boot == logRing.boot && !e.t && e.count) { e.t = now - (ms - e.up) / 1000; if (!e.first) e.first = e.t; errDirty = true; } }
     portEXIT_CRITICAL(&logMux);
   }
   if (errDirty && (!errSavedAt || since(errSavedAt) > 30000)) errSave();
@@ -587,14 +650,35 @@ String logTimeT(uint32_t t, uint32_t up) {
 }
 String logTime(const LogEntry& e) { return logTimeT(e.t, e.up); }
 
+// "zuerst 12.12. 10:02:11 · Anzeige Uhr · Signal -71 dBm · 142 KB frei · Laufzeit 3 h"
+String errDetail(const ErrEntry& e) {
+  if (e.mode == 255) return "Laufzeit " + durText(e.up / 1000);
+  String o;
+  if (e.count > 1 && e.first && e.first != e.t) o = "zuerst " + logTimeT(e.first, 0) + " · ";
+  if (e.mode < sizeof(MODE_NAMES) / sizeof(MODE_NAMES[0])) o += String("Anzeige ") + MODE_NAMES[e.mode] + " · ";
+  o += e.rssi ? "Signal " + String((int)e.rssi) + " dBm" : String("kein WLAN");
+  if (e.heapKb) o += " · " + String(e.heapKb) + " KB frei";
+  return o + " · Laufzeit " + durText(e.up / 1000);
+}
+String deviceInfo();
+String logText();
 void sendJson(const String& s, int code = 200);
 void sendOk();
 // /api/log: Protokoll (neueste zuerst) · ?err=1 Fehlerprotokoll · ?txt=1 als Textdatei · ?clear=1 leeren
+String logText() {
+  static const char* const LVL[3] = {"", "WARNUNG ", "FEHLER  "};
+  String o; o.reserve(5200);
+  for (int k = 0; k < logRing.count; k++) {
+    LogEntry e; portENTER_CRITICAL(&logMux); e = logRing.e[(logRing.head - 1 - k + LOG_N) % LOG_N]; portEXIT_CRITICAL(&logMux);
+    o += logTime(e) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + String(e.m) + "\r\n";
+  }
+  return o;
+}
 void handleLog() {
   bool err = server.hasArg("err"), txt = server.hasArg("txt");
   if (server.hasArg("clear")) {
     if (err) {
-      portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 1; portEXIT_CRITICAL(&logMux);
+      portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 2; portEXIT_CRITICAL(&logMux);
       errSave();
       plog("[Fehlerprotokoll] geleert");
     } else {
@@ -604,31 +688,31 @@ void handleLog() {
     sendOk(); return;
   }
   static const char* const LVL[3] = {"", "WARNUNG ", "FEHLER  "};
-  String o; o.reserve(txt ? 5200 : 6400);
+  String o; o.reserve(err ? (txt ? 15000 : 9000) : 6400);
   if (err) {
     if (!txt) {
       o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"crash\":" + String(errs.crash) + ",\"wdt\":" + String(errs.wdt) +
           ",\"brown\":" + String(errs.brown) + ",\"wifi\":" + String(errs.wifi) + ",\"entries\":[";
     } else {
       o = "PCBuddy " FW_VERSION " - Fehlerprotokoll (" + cfg.host + ")\r\nAbstürze " + String(errs.crash) + ", Watchdog " + String(errs.wdt) +
-          ", Spannungseinbrüche " + String(errs.brown) + ", WLAN-Abbrüche " + String(errs.wifi) + "\r\n\r\n";
+          ", Spannungseinbrüche " + String(errs.brown) + ", WLAN-Abbrüche " + String(errs.wifi) + "\r\n" + deviceInfo() + "\r\n";
     }
     for (int k = 0; k < errs.count; k++) {
       int i = (errs.head - 1 - k + ERR_N) % ERR_N;
       ErrEntry e; portENTER_CRITICAL(&logMux); e = errs.e[i]; portEXIT_CRITICAL(&logMux);
       String cnt = e.count > 1 ? String(" (") + e.count + "x)" : String("");
-      if (txt) { o += logTimeT(e.t, e.up) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + e.m + cnt + "\r\n"; continue; }
+      if (txt) { o += logTimeT(e.t, e.up) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + e.m + cnt + "\r\n                 " + errDetail(e) + "\r\n"; continue; }
       if (k) o += ",";
       o += "{\"t\":\"" + logTimeT(e.t, e.up) + "\",\"b\":" + String(e.boot) + ",\"l\":" + String(e.lvl) + ",\"n\":" + String(e.count) +
-           ",\"m\":\"" + jsonEsc(e.m) + "\"}";
+           ",\"m\":\"" + jsonEsc(e.m) + "\",\"d\":\"" + jsonEsc(errDetail(e)) + "\"}";
     }
+    if (txt) o += "\r\n--- Protokoll (neueste zuerst) ---\r\n" + logText();
   } else {
     if (!txt) o = "{\"ok\":true,\"boot\":" + String(logRing.boot) + ",\"entries\":[";
-    else o = "PCBuddy " FW_VERSION " - Protokoll (" + cfg.host + ")\r\n";
-    for (int k = 0; k < logRing.count; k++) {
+    else o = "PCBuddy " FW_VERSION " - Protokoll (" + cfg.host + ")\r\n" + logText();
+    for (int k = 0; !txt && k < logRing.count; k++) {
       int i = (logRing.head - 1 - k + LOG_N) % LOG_N;
       LogEntry e; portENTER_CRITICAL(&logMux); e = logRing.e[i]; portEXIT_CRITICAL(&logMux);
-      if (txt) { o += logTime(e) + "  " + LVL[min<uint8_t>(e.lvl, 2)] + String(e.m) + "\r\n"; continue; }
       if (k) o += ",";
       o += "{\"t\":\"" + logTime(e) + "\",\"b\":" + String(e.boot) + ",\"l\":" + String(e.lvl) + ",\"m\":\"" + jsonEsc(e.m) + "\"}";
     }
@@ -776,7 +860,7 @@ void factoryReset() {
   prefs.end();
   Preferences p;                                        // Fehlerprotokoll gehört auch zu den Daten
   if (p.begin("pcberr", false)) { p.clear(); p.end(); }
-  portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 1; errDirty = false; portEXIT_CRITICAL(&logMux);
+  portENTER_CRITICAL(&logMux); memset(&errs, 0, sizeof(errs)); errs.ver = 2; errDirty = false; portEXIT_CRITICAL(&logMux);
 }
 
 // =====================================================================
@@ -1867,7 +1951,18 @@ bool wxParseDaily(const char* js, WxDay* out) {
   return true;
 }
 
+// HTTP-Ergebnis im Klartext: negative Werte sind Verbindungsfehler
+String httpErr(int code) {
+  switch (code) {
+    case -1: return "Server nicht erreichbar"; case -2: case -3: return "Senden fehlgeschlagen"; case -4: return "nicht verbunden";
+    case -5: return "Verbindung abgebrochen";  case -11: return "Zeitüberschreitung";
+    case 429: return "zu viele Abfragen (HTTP 429)";
+  }
+  return code < 0 ? "Verbindungsfehler " + String(code) : (code >= 500 ? "Störung beim Anbieter (HTTP " : "HTTP-Fehler (") + String(code) + ")";
+}
 void fetchWeather() {
+  struct Bg { Bg() { crashCtx.bg = 1; } ~Bg() { crashCtx.bg = 0; } } bg;
+  uint32_t t0 = millis();
   WiFiClientSecure cl;
   cl.setInsecure();
   cl.setHandshakeTimeout(15);
@@ -1885,6 +1980,7 @@ void fetchWeather() {
     String b = http.getString();
     WxDay dn[3];
     if (wxParseDaily(b.c_str(), dn)) { portENTER_CRITICAL(&wxMux); memcpy(wxDay, dn, sizeof(wxDay)); wxDaysOk = true; portEXIT_CRITICAL(&wxMux); }
+    bool good = false;
     int p = b.indexOf("\"current\":{");
     if (p >= 0) {
       String c = b.substring(p);
@@ -1894,13 +1990,15 @@ void fetchWeather() {
         wxHum  = (int)jnum(c, "relative_humidity_2m");
         wxCode = (int)jnum(c, "weather_code");
         wxWind = jnum(c, "wind_speed_10m");
+        good = true;
         wxValid = true;
         wxOkAt = millis();
         Serial.printf("[Wetter] %.1f C, Code %d\n", t, wxCode);   // nur seriell (alle 15 min)
       }
     }
+    if (!good) pwarn("[Wetter] Antwort unvollständig (%u Bytes)", (unsigned)b.length());
   } else {
-    pwarn("[Wetter] HTTP-Fehler %d\n", code);
+    pwarn("[Wetter] Abruf fehlgeschlagen: %s, nach %lu ms", httpErr(code).c_str(), (unsigned long)(millis() - t0));
   }
   http.end();
 }
@@ -2048,6 +2146,8 @@ void fetchFuel() {
   char key[68];
   portENTER_CRITICAL(&fuelMux); memcpy(key, fuelKeyC, sizeof(key)); portEXIT_CRITICAL(&fuelMux);
   if (!key[0]) return;
+  struct Bg { Bg() { crashCtx.bg = 2; } ~Bg() { crashCtx.bg = 0; } } bg;
+  uint32_t t0 = millis();
   WiFiClientSecure cl;
   cl.setInsecure();
   cl.setHandshakeTimeout(15);
@@ -2074,8 +2174,9 @@ void fetchFuel() {
       pwarn("[Sprit] Tankerkönig: %s", res.err);
     }
   } else {
-    snprintf(res.err, sizeof(res.err), code == 403 || code == 401 ? "API-Schlüssel ungültig (HTTP %d)" : "HTTP-Fehler %d", code);
-    pwarn("[Sprit] %s", res.err);
+    if (code == 403 || code == 401) snprintf(res.err, sizeof(res.err), "API-Schlüssel ungültig (HTTP %d)", code);
+    else snprintf(res.err, sizeof(res.err), "%s", httpErr(code).c_str());
+    pwarn("[Sprit] Abruf fehlgeschlagen: %s, nach %lu ms", res.err, (unsigned long)(millis() - t0));
   }
   http.end();
   delete fp;
@@ -3361,7 +3462,7 @@ void startMarquee(const String& text, bool loop) {
   mqText = normalizeText(text);
   if (mqText.length() > 200) mqText = mqText.substring(0, 200);
   mqLoop = loop;
-  mqReturn = -1;
+  mqReturn = -1; mqEmo = -1;
   d->setFont(MQ_FONT);
   mqW = d->getUTF8Width(mqText.c_str());
   mqPos = 128;
@@ -3991,8 +4092,7 @@ void drawPlanSlide() {
 //  Er läuft im Zeitfenster als Lauftext – beim ersten Mal am Tag und dann alle spEvery Minuten.
 // =====================================================================
 #define SP_LIST_MAX 3000
-uint32_t spShownDay = 0;        // Tag (seit 1970), an dem er zuletzt lief
-time_t   spLastShown = 0;
+uint64_t spShownKey = 0;        // zuletzt gezeigter Termin (Tag, Zeitfenster und Nummer im Fenster)
 
 // Index im Schaltjahr: 1. Jan = 0, 29. Feb = 59, 31. Dez = 365
 int spDayIndex(int mo, int dd) {
@@ -4113,44 +4213,131 @@ String spruchHeute(uint8_t* src, bool fresh) {
   return spCur;
 }
 
-bool spInWindow(uint16_t m) {
-  if (cfg.spFrom == cfg.spTo) return true;              // gleich = ganzer Tag
-  if (cfg.spFrom < cfg.spTo) return m >= cfg.spFrom && m < cfg.spTo;
-  return m >= cfg.spFrom || m < cfg.spTo;               // über Mitternacht
+// Feste Termine: zu Beginn des Zeitfensters und dann alle spEvery Minuten (0 = nur zu Beginn).
+// Liefert false außerhalb des Fensters; key ist für jeden Termin eindeutig, slot die Nummer im Fenster.
+bool spSlot(uint32_t day, int m, uint64_t& key, int& slot) {
+  int len = (cfg.spTo - cfg.spFrom + 1440) % 1440; if (!len) len = 1440;   // gleich = ganzer Tag
+  int off = (m - cfg.spFrom + 1440) % 1440;
+  if (off >= len) return false;
+  if (m < cfg.spFrom) day--;                             // Fenster hat gestern begonnen
+  slot = cfg.spEvery ? off / cfg.spEvery : 0;
+  key = ((uint64_t)day << 41) | ((uint64_t)cfg.spFrom << 30) | ((uint64_t)cfg.spTo << 19) | ((uint64_t)cfg.spEvery << 11) | (uint64_t)slot;
+  return true;
 }
+
+// Was hält den Spruch gerade auf? nullptr = nichts
+const char* spBlocked() {
+  int yr;
+  if (quietNow) return "Ruhemodus";
+  if (ringing()) return "Wecker oder Termin";
+  if (newYearCount(yr) != 999) return "Silvester-Countdown";
+  switch (mode) {
+    case M_FACE:    if (emoUntil && !cycleSet) return "eine Reaktion läuft"; break;   // der automatische Wechsel zählt nicht
+    case M_INFO: case M_SLEEP: case M_CLOCK: break;
+    case M_TEXT:    if (txtUntil) return "ein Text wird angezeigt"; break;            // dauerhafter Text kommt danach zurück
+    case M_MARQUEE: if (!mqLoop) return "ein Lauftext läuft"; break;                  // Endlosschleife ebenso
+    case M_MSG:     return "eine Meldung wird angezeigt";
+    case M_PORTAL:  return "das WLAN-Setup ist offen";
+    case M_UPDATE:  return "ein Update läuft";
+    default:        return "das Display ist belegt";
+  }
+  if (since(lastActivity) < 8000) return "gerade berührt";
+  return nullptr;
+}
+
+String mqSaved;                 // unterbrochene Endlosschleife
+int8_t mqEmo = -1;              // unterbrochene dauerhafte Emotion
 
 void spShow() {
   String s = spruchHeute(nullptr, cfg.spMode == 2);
   if (!s.length()) return;
-  int8_t ret = (mode == M_INFO || (mode == M_CLOCK && !quietScreen)) ? (int8_t)mode : -1;
+  Mode from = mode;
+  int8_t ret = -1, em = -1;
+  if (from == M_INFO || (from == M_CLOCK && !quietScreen) || (from == M_SLEEP && !quietScreen) || (from == M_TEXT && !txtUntil)) ret = (int8_t)from;
+  else if (from == M_MARQUEE && mqLoop) { ret = (int8_t)from; mqSaved = mqText; }
+  else if (from == M_FACE && emo != E_NEUTRAL && !emoUntil) em = (int8_t)emo;
   startMarquee("Spruch des Tages: " + s, false);
-  mqReturn = ret;
-  plog("[Spruch] %s\n", s.c_str());
+  mqReturn = ret; mqEmo = em;
+  plog("[Spruch] gezeigt: %s", s.c_str());
 }
 
 // Lauftext zu Ende (natural = durchgelaufen, sonst per Tippen beendet)
 void mqEnd(bool natural) {
-  if (mqReturn == M_INFO || mqReturn == M_CLOCK) { mode = (Mode)mqReturn; mqReturn = -1; touchActivity(); return; }
-  mqReturn = -1;
+  int8_t r = mqReturn, em = mqEmo;
+  mqReturn = -1; mqEmo = -1;
+  if (r == M_INFO || r == M_CLOCK || r == M_TEXT) { mode = (Mode)r; touchActivity(); return; }
+  if (r == M_MARQUEE) { String t = mqSaved; mqSaved = ""; startMarquee(t, true); return; }
+  if (r == M_SLEEP && natural) { enterSleep(); return; }  // weiterschlafen
+  if (em >= 0) { setEmotion((Emotion)em, 0); return; }
   if (natural) setEmotion(E_CUTE, 3000); else setEmotion(E_NEUTRAL, 0);
+}
+
+String spHM(int m) { char b[12]; snprintf(b, sizeof(b), "%02d:%02d", (m / 60) % 24, m % 60); return b; }
+bool spQuietAt(int m) {
+  if (!cfg.quietOn || cfg.quietFrom == cfg.quietTo) return false;
+  return cfg.quietFrom < cfg.quietTo ? m >= cfg.quietFrom && m < cfg.quietTo : m >= cfg.quietFrom || m < cfg.quietTo;
+}
+// Klartext fürs Dashboard: wann kommt der nächste Spruch, was hält ihn auf?
+String spState() {
+  if (!cfg.spOn) return "Ausgeschaltet";
+  if (!timeValid()) return "Wartet auf die Uhrzeit aus dem Internet";
+  int len = (cfg.spTo - cfg.spFrom + 1440) % 1440, step = cfg.spEvery ? cfg.spEvery : 1440;
+  if (!len) len = 1440;
+  int firstFree = -1;
+  for (int o = 0; o < len && firstFree < 0; o++) if (!spQuietAt((cfg.spFrom + o) % 1440)) firstFree = o;
+  if (firstFree < 0) return "Kommt nie: Das Zeitfenster liegt komplett im Ruhemodus (" + spHM(cfg.quietFrom) + " bis " + spHM(cfg.quietTo) + " Uhr)";
+  time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
+  int m = lt.tm_hour * 60 + lt.tm_min, slot; uint64_t key;
+  uint32_t day = (uint32_t)daysFromCivil(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
+  int next;
+  if (spSlot(day, m, key, slot)) {
+    if (key != spShownKey) { const char* w = spBlocked(); return w ? String("Jetzt fällig, wartet noch: ") + w : String("Kommt gleich"); }
+    next = (slot + 1) * step;
+    if (next >= len) next = 1440;                        // morgen zu Beginn
+  } else next = 1440;
+  int at = (cfg.spFrom + next) % 1440;
+  String o = "Nächster Spruch: " + String(at <= m ? "morgen " : "") + spHM(at) + " Uhr";
+  if (spQuietAt(at)) o += " (Ruhemodus, kommt erst danach)";
+  return o;
 }
 
 void spruchLoop() {
   static uint32_t lastCheck = 0;
   if (since(lastCheck) < 1000) return;
   lastCheck = millis();
-  if (!cfg.spOn || !timeValid() || quietNow || ringing()) return;
-  // nur aus ruhigen Anzeigen heraus, nicht mitten in Text, Meldung, Wecker, Update …
-  if (!(mode == M_FACE || mode == M_INFO || (mode == M_CLOCK && !quietScreen))) return;
-  if (mode == M_FACE && emoUntil) return;                // gerade eine Reaktion (z. B. nach Tippen)
-  if (since(lastActivity) < 8000) return;                // nicht direkt nach einer Berührung
+  static uint64_t waitKey = 0; static uint32_t waitAt = 0; static bool told = false;       // aktueller, noch offener Termin
+  static uint64_t winKey = 0; static bool winShown = false; static const char* why = "";   // aktuelles Zeitfenster
+  if (!cfg.spOn || !timeValid()) { winKey = waitKey = 0; return; }
   time_t t = time(nullptr); struct tm lt; localtime_r(&t, &lt);
-  if (!spInWindow(lt.tm_hour * 60 + lt.tm_min)) return;
   uint32_t day = (uint32_t)daysFromCivil(lt.tm_year + 1900, lt.tm_mon + 1, lt.tm_mday);
-  bool due = day != spShownDay || (cfg.spEvery && t - spLastShown >= (time_t)cfg.spEvery * 60);
-  if (!due) return;
-  spShownDay = day; spLastShown = t;
+  uint64_t key; int slot;
+  bool in = spSlot(day, lt.tm_hour * 60 + lt.tm_min, key, slot);
+  uint64_t wk = in ? key >> 19 : 0;                      // Tag + Beginn + Ende
+  if (wk != winKey) {
+    if (winKey && !winShown && why[0] && (winKey & 0x3FFFFF) == (((uint64_t)cfg.spFrom << 11) | cfg.spTo))
+      pwarn("[Spruch] im Zeitfenster %s-%s nicht gezeigt: %s", spHM(cfg.spFrom).c_str(), spHM(cfg.spTo).c_str(), why);
+    winKey = wk; winShown = false; why = "";
+  }
+  if (!in || key == spShownKey) { if (in) winShown = true; return; }
+  if (key != waitKey) { waitKey = key; waitAt = millis(); told = false; }
+  if (const char* w = spBlocked()) {                     // bleibt fällig und wird nachgeholt
+    why = w;
+    if (!told && since(waitAt) > 120000) { told = true; plog("[Spruch] %s fällig, wartet: %s", spHM(cfg.spFrom + slot * cfg.spEvery).c_str(), w); }
+    return;
+  }
+  spShownKey = key; winShown = true;
   spShow();
+}
+
+extern uint32_t wifiReconnects;
+String deviceInfo() {                                    // Kopf des heruntergeladenen Fehlerprotokolls (ohne Passwörter)
+  String o = "Stand: " + (timeValid() ? logTimeT((uint32_t)time(nullptr), 0) : String("Uhrzeit unbekannt")) + ", Laufzeit " + durText(millis() / 1000) + ", letzter Start: " + resetReasonText() + "\r\n";
+  o += "Anzeige: " + String(MODE_NAMES[mode]) + ", Display " + (cfg.oled ? "SH1106" : "SSD1306") + ", geheilt " + String((unsigned long)oledHeals) + "x\r\n";
+  o += "Speicher: " + String(ESP.getFreeHeap() / 1024) + " KB frei, Minimum " + String(ESP.getMinFreeHeap() / 1024) + " KB, größter Block " + String(ESP.getMaxAllocHeap() / 1024) + " KB\r\n";
+  o += "WLAN: " + (wifiOk() ? String(WiFi.RSSI()) + " dBm, Kanal " + String((int)WiFi.channel()) : String("nicht verbunden")) + ", Neuverbindungen " + String(wifiReconnects) + "\r\n";
+  o += "Ruhemodus: " + (cfg.quietOn ? spHM(cfg.quietFrom) + "-" + spHM(cfg.quietTo) : String("ohne Zeitplan")) + (quietNow ? " (gerade an)" : "") + ", Einschlafen nach " + String(cfg.sleepMin) + " min, Emotions-Wechsel " + String(cfg.cycleMode) + "\r\n";
+  o += "Spruch: " + (cfg.spOn ? spHM(cfg.spFrom) + "-" + spHM(cfg.spTo) + ", alle " + String(cfg.spEvery) + " min. " : String("")) + spState() + "\r\n";
+  return o;
 }
 
 void drawSpruchSlide() {
@@ -4533,6 +4720,7 @@ bool webAuthed() {
   return server.authenticate(WEB_USER, cfg.webPw.c_str());
 }
 bool authOk() {                                // false = Anmeldung angefordert (401 gesendet)
+  strlcpy(crashCtx.uri, server.uri().c_str(), sizeof(crashCtx.uri));   // nur die Adresse, keine Daten
   if (webAuthed()) return true;
   static uint32_t lastFail = 0;
   if (server.hasHeader("Authorization") && since(lastFail) > 10000) {   // nur echte Fehlversuche, max. alle 10 s
@@ -5094,7 +5282,7 @@ void handleSaveSettings() {
   argBool("sl_ip", cfg.slIp);
   argBool("sl_fw", cfg.slFw);
   argBool("lock_info", cfg.lockInfo);
-  if (argBool("sp_on", cfg.spOn)) spShownDay = 0;
+  if (argBool("sp_on", cfg.spOn)) spShownKey = 0;
   if (server.hasArg("sp_from")) cfg.spFrom = parseHM(server.arg("sp_from"), cfg.spFrom);
   if (server.hasArg("sp_to"))   cfg.spTo   = parseHM(server.arg("sp_to"), cfg.spTo);
   if (server.hasArg("sp_every")) cfg.spEvery = constrain(server.arg("sp_every").toInt(), 0, 240);
@@ -5635,7 +5823,7 @@ void setupServer() {
     if (server.hasArg("show") && s.length()) { spShow(); if (!server.hasArg("date")) s = spruchHeute(&src); }   // Zufallsmodus: neu gezogen
     static const char* const SRC[3] = {"eingebaut", "eigene Liste", "eigene Liste (Datum)"};
     sendJson("{\"ok\":true,\"on\":" + String(cfg.spOn ? "true" : "false") + ",\"text\":\"" + jsonEsc(s) +
-             "\",\"source\":\"" + SRC[src] + "\"}");
+             "\",\"source\":\"" + SRC[src] + "\",\"state\":\"" + jsonEsc(spState()) + "\"}");
   });
   webOn("/api/notify", []() {
     String t = server.arg("text");
@@ -5937,21 +6125,27 @@ void setup() {
 }
 
 void loop() {
+  stepTo(ST_WEB);
   server.handleClient();
+  stepTo(ST_OTA);
   if (otaStarted) ArduinoOTA.handle();
   if (portalActive) dns.processNextRequest();
+  stepTo(ST_INPUT);
   pollTouch();
   pollTilt();
   pollSerial();
+  stepTo(ST_SOUND);
   soundLoop();
   melodyLoop();
   vibeLoop();
+  stepTo(ST_OLED);
   displayHealth();
 
   // WICHTIG: Zeit erst NACH den Eingaben lesen – Handler setzen Zeitstempel mit millis(),
   // die sonst "in der Zukunft" lägen und bei uint32-Differenzen überlaufen würden.
   uint32_t now = millis();
 
+  stepTo(ST_WIFI);
   updGuard();
   rssiLoop();
   wifiWatchdog();
@@ -5962,6 +6156,7 @@ void loop() {
 
   if (portalActive && cfg.ssid.length() && since(portalSince) > 600000UL) safeRestart();
 
+  stepTo(ST_LOGIC);
   // Ruhemodus nach Zeitplan / manuell
   static uint32_t lastQuietCheck = 0;
   if (since(lastQuietCheck) > 1000) {
@@ -5969,7 +6164,7 @@ void loop() {
     bool was = quietNow;
     updateQuiet();
     if (quietNow && !was && mode == M_FACE) enterQuietScreen();
-    if (!quietNow && was && quietScreen) setEmotion(E_NEUTRAL, 0, false);
+    if (!quietNow && was && quietScreen) setEmotion(E_NEUTRAL, 0);          // mit Aktivität, sonst schliefe er sofort wieder ein
   }
 
   switch (mode) {
@@ -5989,6 +6184,7 @@ void loop() {
       break;
     default: break;
   }
+  stepTo(ST_PLAN);
   festLoop();
   planLoop();
   spruchLoop();
@@ -6003,6 +6199,7 @@ void loop() {
   }
   if (mode == M_FACE || mode == M_SLEEP) updateFace(now);
   else if (mode == M_ALARM || mode == M_EVENT) { Mode sv = mode; mode = M_FACE; updateFace(now); mode = sv; }
+  stepTo(ST_DRAW);
   updateBrightness();
 
   static uint32_t lastFrame = 0;

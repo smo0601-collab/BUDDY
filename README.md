@@ -228,8 +228,11 @@ Ebenfalls unter **System**: Alle **Warnungen** (⚠, z. B. WLAN-Abbruch, Display
 Touch-Störimpulse, falsches Passwort) und **Fehler** (✖, z. B. Absturz, Watchdog, Spannungseinbruch, Display antwortet
 nicht, Update fehlgeschlagen) werden zusätzlich im Flash gespeichert – sie bleiben also **auch ohne Strom** erhalten
 (die letzten 30, gleiche Meldungen zusammengefasst). Darüber stehen Zähler für Abstürze, Watchdog, Spannungseinbrüche und
-WLAN-Abbrüche. Nach einem Absturz steht dabei, **was zuletzt los war**: Anzeige, Laufzeit, freier Speicher und die
-letzte Meldung. Auf der Startseite zeigt „Seit Start“, ob es seit dem letzten Start Warnungen oder Fehler gab.
+WLAN-Abbrüche. Unter jedem Eintrag steht, **was gerade los war**: Anzeige, WLAN-Signal, freier Speicher und Laufzeit.
+Nach einem Absturz kommen Ursache, Programmteil (z. B. „Webseite /api/settings“), letzte Meldung und die Adressen im
+Programm dazu; sie lassen sich mit `firmware/symbole.txt.gz` den Funktionen zuordnen. Blockiert ein Programmteil länger
+als 2,5 Sekunden, wird das als „Hänger“ gemeldet. Die heruntergeladene Datei enthält zusätzlich den Gerätezustand und das
+normale Protokoll, aber keine Passwörter. Auf der Startseite zeigt „Seit Start“, ob es seit dem letzten Start Warnungen oder Fehler gab.
 
 ### Dashboard-Passwort
 
@@ -337,7 +340,10 @@ Im Dashboard unter **Text → Spruch des Tages**. Nur vier Einstellungen:
   diesem Tag, z. B. `24.12. Frohe Weihnachten, Familie!` oder `14.03.2027 Oma wird 70!` – das geht auch zusammen mit den
   eingebauten Sprüchen.
 - Der Spruch läuft mit „Spruch des Tages:“ davor einmal durch, danach geht es zurück zu Gesicht, Uhr oder Info-Folie.
-  Tippen beendet ihn. Nicht im Ruhemodus und nicht, während ein Wecker klingelt.
+  Tippen beendet ihn. Auch Schlaf, dauerhafter Text, Endlosschleife und dauerhafte Emotion werden danach fortgesetzt.
+- **Feste Zeiten:** Der erste Spruch kommt zu Beginn des Zeitfensters, die weiteren im gewählten Abstand danach
+  (z. B. 10:00, 11:00 …). Im Ruhemodus oder während ein Wecker klingelt wartet er und wird im Zeitfenster nachgeholt.
+- Das Dashboard zeigt, wann der **nächste Spruch** kommt oder was ihn gerade aufhält.
 - Solange er eingeschaltet ist, gibt es eine Info-Folie „Spruch des Tages“ zum Nachlesen; im Dashboard zeigt eine Vorschau
   den heutigen Spruch, dazu **▶ Jetzt zeigen**.
 
@@ -517,7 +523,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.16.0**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.16.1**.
 
 ## Lizenz
 

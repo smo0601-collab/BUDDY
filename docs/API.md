@@ -36,7 +36,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 | `/api/text` | `text`, `mode=once\|loop\|static`, `speed=1…10`, `ms` (bei static, Standard 15000, `0` = bis Tippen) | Text anzeigen |
 | `/api/notify` | `text` | Ton + Vibration + Lauftext |
 | `/api/fuel` | `refresh=1` (neu abrufen) | Spritpreise: günstigste geöffnete Tankstelle für `e5`/`e10` (`p`, `name`, `dist`), die nächsten Tankstellen, Alter `age` in s, `busy` (Abruf läuft), `shown` (Folie auf dem Display) |
-| `/api/spruch` | `show=1` (jetzt zeigen), `date=TT.MM.` (Spruch für ein Datum) | heutiger Spruch des Tages: `text`, `source` (`eingebaut` / `eigene Liste`), `on` |
+| `/api/spruch` | `show=1` (jetzt zeigen), `date=TT.MM.` (Spruch für ein Datum) | heutiger Spruch des Tages: `text`, `source` (`eingebaut` / `eigene Liste`), `on`, `state` = nächster Termin oder was ihn aufhält |
 | `/api/info` | – | Info-Folien öffnen |
 | `/api/clock` | `style=0…7` (optional), `save=1` | Uhr zeigen (bis Doppeltipp). Mit `style` als Vorschau in diesem Design, mit `save=1` dauerhaft. |
 | `/api/clock/demo` | `style=0…7` (optional) | Ziffern-Wechsel sofort vorführen |
@@ -121,7 +121,7 @@ Diese Kurzformen gehen auch: `happy`/`smile` → cute · `kiss` → kissou · `h
 |---|---|
 | `/api/update` (POST, multipart, `?size=…&pw=…`) | Firmware-Update hochladen (`.bin`) |
 | `/api/log` | Protokoll: die letzten 64 Ereignisse (neueste zuerst) als JSON mit Stufe `l` (0 Info, 1 Warnung, 2 Fehler); `?txt=1` als Textdatei, `?clear=1` leeren |
-| `/api/log?err=1` | Fehlerprotokoll (übersteht Stromausfall): Zähler `crash`, `wdt`, `brown`, `wifi` und Einträge mit Anzahl `n`; `&txt=1` als Datei, `&clear=1` leeren |
+| `/api/log?err=1` | Fehlerprotokoll (übersteht Stromausfall): Zähler `crash`, `wdt`, `brown`, `wifi` und Einträge mit Anzahl `n` und Umständen `d`; `&txt=1` als Datei mit Gerätezustand und Protokoll, `&clear=1` leeren |
 | `/api/restart` | Neustart |
 | `/api/portal` | WLAN-Setup-Portal öffnen (**nur POST**) |
 | `/api/reset` | **Werkseinstellungen** (löscht WLAN und alle Einstellungen, **nur POST**) |

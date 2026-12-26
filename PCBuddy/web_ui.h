@@ -130,6 +130,7 @@ a.btn{color:inherit;text-decoration:none}.logbox{max-height:340px;overflow:auto;
 .logbox .lt{color:var(--mut);flex:none;min-width:112px}.logbox .lm{overflow:hidden;text-overflow:ellipsis}.logbox .lm b{color:var(--acc);font-weight:600}
 .logbox .lr.st{border-top:1px dashed var(--line);margin-top:4px;padding-top:6px}.logbox .lr.st:not(.lx) .lm b{color:#9aa7b8}
 .logbox .lv{flex:none;width:14px;text-align:center}.logbox .l1 .lv{color:#e6b35a}.logbox .l2 .lv{color:#ef6461}.logbox .l1 .lm b{color:#e6b35a}.logbox .l2 .lm b{color:#ef6461}.logbox .l2{background:rgba(239,100,97,.07)}
+.logbox .ld{color:var(--mut);font-size:11.5px;padding:0 12px 5px 28px}#errBox .lr{white-space:normal}#errBox .lm{overflow-wrap:anywhere}
 .logbox .ln{flex:none;color:var(--mut);font-size:11.5px}
 .errstats{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:12px}.errstats div{border:1px solid var(--line);border-radius:10px;padding:8px 10px;background:var(--bg)}
 .errstats b{display:block;font-size:20px;font-variant-numeric:tabular-nums}.errstats span{font-size:11.5px;color:var(--mut);hyphens:auto}
@@ -233,6 +234,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <div class="row"><div><label>Zeigen von</label><input type="time" id="spFrom" onchange="spSave()"></div><div><label>bis</label><input type="time" id="spTo" onchange="spSave()"></div></div>
 <div class="row"><div><label>Wie oft</label><select id="spEvery" onchange="spSave()"><option value="0">nur einmal am Tag</option><option value="15">alle 15 Minuten</option><option value="30">alle 30 Minuten</option><option value="60">jede Stunde</option><option value="120">alle 2 Stunden</option></select></div>
 <div><label>Auswahl</label><select id="spMode" onchange="spSave()"><option value="0">passend zum Datum</option><option value="1">zufällig – jeden Tag ein anderer</option><option value="2">zufällig – bei jeder Anzeige neu</option></select></div></div>
+<p class="hint" id="spState" style="font-size:13.5px;color:var(--acc)"></p>
 <div class="sptoday"><small id="spSrc">Heute</small><b id="spText">–</b></div>
 <button class="btn" type="button" onclick="spShowNow()">▶ Jetzt zeigen</button>
 <details id="spOwn"><summary>Eigene Sprüche (optional)</summary>
@@ -240,7 +242,7 @@ const char DASH_HTML[] PROGMEM = R"HTML(<!doctype html><html lang="de"><head><me
 <p class="hint">Ein Spruch pro Zeile, jeden Tag kommt der nächste. Zeilen mit Datum vorne (<b>24.12.</b> oder <b>14.03.2027</b>) gelten nur an diesem Tag – auch zusätzlich zu den eingebauten Sprüchen. Leer lassen = eingebaute Sprüche. Zeilen mit # werden ignoriert.</p>
 <button class="btn pri" type="button" onclick="spSave(1)">Eigene Sprüche speichern</button></details>
 <p class="hint"><b>Zufällig</b>: Feiertage und Bauernregeln (z.&nbsp;B. Weihnachten, Siebenschläfer) und deine Datumszeilen bleiben an ihrem Tag, alle anderen Sprüche kommen gemischt. „Jeden Tag ein anderer“ wiederholt sich erst, wenn alle einmal dran waren.</p>
-<p class="hint">Läuft nur im Zeitfenster, nicht im Ruhemodus und nicht, während ein Wecker klingelt. Tippen beendet ihn. Die Geschwindigkeit ist die vom Lauftext oben. Solange er eingeschaltet ist, gibt es auch eine Info-Folie „Spruch des Tages“ (Doppeltipp).</p></div>
+<p class="hint">Der erste Spruch kommt genau zu Beginn des Zeitfensters, die weiteren im gewählten Abstand danach – auch aus dem Schlaf heraus. Im Ruhemodus oder während ein Wecker klingelt wartet er und wird nachgeholt, solange das Zeitfenster läuft. Tippen beendet ihn. Die Geschwindigkeit ist die vom Lauftext oben. Solange er eingeschaltet ist, gibt es auch eine Info-Folie „Spruch des Tages“ (Doppeltipp).</p></div>
 </section>
 
 <!-- ============ WECKER & TERMINE ============ -->
@@ -384,7 +386,7 @@ Daten: <a href="https://creativecommons.tankerkoenig.de" target="_blank" rel="no
 <section class="panel" data-p="sys">
 <div class="card"><h2>Gerät</h2><div class="kv"><b>Firmware</b><span id="y_fw">–</span><b>Display</b><span id="y_oled">–</span><b>Freier Speicher</b><span id="y_heap">–</span><b>WLAN-Neuverbindungen</b><span id="y_wr">–</span><b>Laufzeit</b><span id="y_up">–</span></div></div>
 <div class="card wide"><h2>Fehlerprotokoll</h2>
-<p class="hint" style="margin-top:0">Warnungen und Fehler, auch über Neustarts und Stromausfälle hinweg (die letzten 30). Gleiche Meldungen werden zusammengefasst.</p>
+<p class="hint" style="margin-top:0">Warnungen und Fehler, auch über Neustarts und Stromausfälle hinweg (die letzten 30). Gleiche Meldungen werden zusammengefasst, darunter steht, was gerade los war. Die heruntergeladene Datei enthält zusätzlich den Gerätezustand und das normale Protokoll – aber keine Passwörter.</p>
 <div class="errstats"><div><b id="e_crash">–</b><span>Abstürze</span></div><div><b id="e_wdt">–</b><span>Watchdog</span></div><div><b id="e_brown">–</b><span>Spannungs&shy;einbrüche</span></div><div><b id="e_wifi">–</b><span>WLAN-Abbrüche</span></div></div>
 <div id="errBox" class="logbox"><div class="empty">Wird geladen …</div></div>
 <div class="flex" style="margin-top:10px"><button class="btn" type="button" onclick="errLoad()">Aktualisieren</button><a class="btn" href="/api/log?err=1&amp;txt=1" download="pcbuddy-fehlerprotokoll.txt">Herunterladen</a><button class="btn bad" type="button" onclick="errClear()">Leeren</button></div></div>
@@ -542,7 +544,7 @@ function ckDemo(){fetch('/api/clock/demo?style='+$('#ckSel').value,{method:'POST
 let spListSaved='';
 function spFill(s){$('#spOn').checked=!!s.sp_on;$('#spFrom').value=s.sp_from||'07:00';$('#spTo').value=s.sp_to||'20:00';$('#spEvery').value=s.sp_every??60;$('#spMode').value=s.sp_mode??0;
  if(document.activeElement!==$('#spList')){$('#spList').value=s.sp_list||'';spListSaved=s.sp_list||''}if(s.sp_list)$('#spOwn').open=true;spToday()}
-async function spToday(){try{const j=await (await fetch('/api/spruch',{cache:'no-store'})).json();$('#spText').textContent=j.text||'(Uhrzeit noch nicht bekannt)';
+async function spToday(){try{const j=await (await fetch('/api/spruch',{cache:'no-store'})).json();$('#spText').textContent=j.text||'(Uhrzeit noch nicht bekannt)';const z=$('#spState');z.textContent=j.state||'';z.style.color=/^(Kommt nie|Jetzt fällig)/.test(j.state)?'#e6b35a':'';
  $('#spSrc').textContent=($('#spMode').value==='2'?'Zuletzt gezeigt':'Heute')+(j.source==='eingebaut'?'':' · aus deiner Liste')}catch(e){}}
 async function spSave(list,toggle){const p={sp_on:$('#spOn').checked?1:0,sp_from:$('#spFrom').value||'07:00',sp_to:$('#spTo').value||'20:00',sp_every:$('#spEvery').value,sp_mode:$('#spMode').value};
  if(list)p.sp_list=$('#spList').value;
@@ -553,13 +555,14 @@ async function spShowNow(){try{const j=await (await fetch('/api/spruch?show=1',{
 // ---- Protokoll ----
 const LV=['','⚠','✖'];
 function logRows(list,withCount){if(!list.length)return '<div class="empty" style="padding:6px 12px">Keine Einträge.</div>';
- return list.map(e=>{const m=esc(e.m).replace(/^\[([^\]]+)\]/,'<b>$1</b>');return '<div class="lr l'+(e.l||0)+(/^\[Start\]/.test(e.m)?' st':'')+(e.l?' lx':'')+'" title="'+esc(e.m)+'"><span class="lt">'+esc(e.t)+'</span><span class="lv">'+(LV[e.l]||'')+'</span><span class="lm">'+m+'</span>'+(withCount&&e.n>1?'<span class="ln">'+e.n+'×</span>':'')+'</div>'}).join('')}
+ return list.map(e=>{const m=esc(e.m).replace(/^\[([^\]]+)\]/,'<b>$1</b>');return '<div class="lr l'+(e.l||0)+(/^\[Start\]/.test(e.m)?' st':'')+(e.l?' lx':'')+'" title="'+esc(e.m)+'"><span class="lt">'+esc(e.t)+'</span><span class="lv">'+(LV[e.l]||'')+'</span><span class="lm">'+m+'</span>'+(withCount&&e.n>1?'<span class="ln">'+e.n+'×</span>':'')+'</div>'+(withCount&&e.d?'<div class="ld">'+esc(e.d)+'</div>':'')}).join('')}
 async function logLoad(){try{const j=await (await fetch('/api/log',{cache:'no-store'})).json();let l=j.entries||[];if($('#logFilter').value==='1')l=l.filter(e=>e.l>0);$('#logBox').innerHTML=logRows(l,0)}catch(e){}}
 async function errLoad(){try{const j=await (await fetch('/api/log?err=1',{cache:'no-store'})).json();
  $('#e_crash').textContent=j.crash;$('#e_wdt').textContent=j.wdt;$('#e_brown').textContent=j.brown;$('#e_wifi').textContent=j.wifi;
  $('#errBox').innerHTML=j.entries&&j.entries.length?logRows(j.entries,1):'<div class="empty" style="padding:6px 12px">Keine Warnungen oder Fehler gespeichert. 👍</div>'}catch(e){}}
 async function errClear(){if(!confirm('Fehlerprotokoll und Zähler leeren?'))return;await fetch('/api/log?err=1&clear=1',{method:'POST'});toast('Fehlerprotokoll geleert');errLoad();logLoad()}
 async function logClear(){if(!confirm('Protokoll leeren?'))return;await fetch('/api/log?clear=1',{method:'POST'});toast('Protokoll geleert');logLoad()}
+setInterval(()=>{if(curTab()==='text'&&!document.hidden&&$('#spOn').checked)spToday()},10000);
 setInterval(()=>{if(curTab()==='sys'&&$('#logAuto').checked&&!document.hidden){logLoad();errLoad()}},5000);
 
 // ---- Spritpreise ----

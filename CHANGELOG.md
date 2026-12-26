@@ -2,6 +2,20 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.16.1
+
+- **Behoben: Spruch des Tages kam nicht zur eingestellten Zeit.** Er kommt jetzt genau zu Beginn des Zeitfensters und dann
+  im gewählten Abstand (z. B. 10:00, 11:00). Vorher zählte der Abstand ab der letzten Anzeige.
+- Der Spruch kommt auch, wenn PCBuddy schläft, der Emotions-Wechsel im Durchlauf läuft oder ein dauerhafter Text steht.
+  Danach geht es dort weiter, wo er unterbrochen hat. Ein geändertes Zeitfenster gilt noch am selben Tag.
+- Das Dashboard zeigt den nächsten Termin oder was ihn aufhält, zum Beispiel ein Zeitfenster im Ruhemodus.
+- **Fehlerprotokoll genauer:** Unter jedem Eintrag stehen Anzeige, WLAN-Signal, freier Speicher, Laufzeit und erstes
+  Auftreten. Abstürze nennen Ursache, Programmteil und Adressen. Hänger ab 2,5 Sekunden werden gemeldet.
+- Fehler bei Wetter- und Spritabruf stehen im Klartext mit Dauer. Fällt der Spruch ein ganzes Zeitfenster lang aus, steht
+  der Grund im Fehlerprotokoll.
+- Die heruntergeladene Datei enthält auch Gerätezustand und Protokoll. Bisherige Einträge bleiben erhalten.
+- Mit „Einschlafen nach“ blieb PCBuddy nach dem Ruhemodus nicht wach, sondern schlief sofort wieder ein. Behoben.
+
 ## v1.16.0
 
 - **Neu: Festtagsgesichter** für Geburtstag, Silvester und Neujahr, Valentinstag, Nikolaus, Karneval, Ostern, Halloween,
