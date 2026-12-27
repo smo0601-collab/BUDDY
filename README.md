@@ -40,7 +40,7 @@ komplett über eine Web-Oberfläche im Heimnetz steuern. Auch Firmware-Updates g
 | **Auto-Wechsel** | Emotionen laufen von selbst durch, als Durchlauf oder ab und zu im Leerlauf. Welche dabei sind, ist wählbar. |
 | **Touch** | Tippen, Doppeltipp, 3× Tippen, langes Drücken (TTP223) |
 | **Bewegung** | Schütteln macht ihn wütend, langsames Schaukeln gibt ein „Uh“-Gesicht, lange schaukeln macht ihn schwindelig |
-| **7 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
+| **8 Uhr-Designs** | Pac-Man, Fallende Blöcke, Schlange, Raumschiff, Katze, Klappzahlen, Tischtennis, Baustelle – oder jede Stunde ein anderes. Die neue Ziffer kommt immer genau zur vollen Minute. |
 | **Wecker** | bis zu 8 Wecker mit Wochentagen, eigenem Gesicht, eigener Melodie, Vibration und Schlummern. Klingelt auch im Ruhemodus. |
 | **Termine** | bis zu 20 Termine, einmalig oder täglich/wöchentlich/monatlich/jährlich (Geburtstage), Erinnerung vorher, eigenes Gesicht und eigene Melodie |
 | **Festtagsgesichter** | neun Gesichter für Weihnachten, Silvester mit Countdown, Ostern, Karneval, Geburtstag …, jeweils nur im eingestellten Zeitraum |
@@ -71,13 +71,14 @@ die neue Zahl. Optional gibt es dazu „Waka-Waka“, aber nur zur vollen Stunde
 ### Weitere Uhr-Designs
 
 Im Dashboard unter **Anzeige → Uhr** wählbar, mit **▶ Auf dem Display vorführen** zum Ausprobieren. Alle Designs
-wechseln die Ziffer genau zur vollen Minute; mit *Geräusche zur vollen Stunde* gibt es je Design einen passenden Ton.
+wechseln die Ziffer genau zur vollen Minute (bei der Baustelle beginnt dann das Aufhängen, das dauert je nach Ziffer bis zu 4 Sekunden); mit *Geräusche zur vollen Stunde* gibt es je Design einen passenden Ton.
 
 | | |
 |---|---|
 | <img src="docs/img/uhr-bloecke.gif" width="300" alt="Fallende Blöcke"><br>**Fallende Blöcke** – die alten Blöcke fallen herunter, die neuen stapeln sich auf, unten wird eine Reihe abgeräumt | <img src="docs/img/uhr-schlange.gif" width="300" alt="Schlange"><br>**Schlange** – jagt am Rand Äpfel, frisst die alte Ziffer und zeichnet die neue |
 | <img src="docs/img/uhr-raumschiff.gif" width="300" alt="Raumschiff"><br>**Raumschiff** – schießt die alte Ziffer ab, die neue wird hereingebeamt; oben fliegt eine Untertasse vorbei | <img src="docs/img/uhr-katze.gif" width="300" alt="Katze"><br>**Katze** – spaziert herum, schubst die alte Ziffer vom Tisch und staunt, wenn die neue herunterhüpft |
 | <img src="docs/img/uhr-klappzahlen.gif" width="300" alt="Klappzahlen"><br>**Klappzahlen** – Fallblatt-Uhr mit Datum und Sekundenbalken | <img src="docs/img/uhr-tischtennis.gif" width="300" alt="Tischtennis"><br>**Tischtennis** – zwei Schläger spielen, die Uhrzeit ist der Spielstand; zum Minutenwechsel verpasst einer den Ball |
+| <img src="docs/img/uhr-baustelle.gif" width="300" alt="Baustelle"><br>**Baustelle** – Segment-Uhr: Bauarbeiter kommen mit Leitern, hängen vor dem Minutenwechsel alte Segmente ab und danach die neuen auf | |
 
 Dazu **Wechselnd**: jede Stunde ein anderes Design.
 
@@ -523,7 +524,7 @@ Gesten, Sensoren, Wecker & Termine, WLAN, Update, Web-Server, Seriell). Jeder Ab
 
 ## Änderungen
 
-Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.16.1**.
+Siehe [**CHANGELOG.md**](CHANGELOG.md). Aktuelle Version: **v1.17.0**.
 
 ## Lizenz
 

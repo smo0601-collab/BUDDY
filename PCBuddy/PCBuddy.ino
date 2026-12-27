@@ -120,7 +120,7 @@ enum Slide : uint8_t { S_WEATHER, S_FORECAST, S_FUEL, S_CLOCK, S_EVENTS, S_SPRUC
 struct Particle { float x, y, vx, vy; int16_t life; uint8_t type; }; // 0 Herz, 1 z, 2 Funkeln
 struct Note { uint16_t f, ms; };
 struct PacWP { int16_t x, y; bool eat; };
-enum ClockStyle : uint8_t { CS_PAC, CS_BLOCKS, CS_SNAKE, CS_SPACE, CS_CAT, CS_FLIP, CS_PONG, CS_COUNT };   // CS_COUNT = wechselnd          // Wegpunkt der Pac-Man-Uhr
+enum ClockStyle : uint8_t { CS_PAC, CS_BLOCKS, CS_SNAKE, CS_SPACE, CS_CAT, CS_FLIP, CS_PONG, CS_BUILD, CS_COUNT };   // CS_COUNT = wechselnd
 enum PacState : uint8_t { PAC_ROAM, PAC_EAT };
 
 // ---- Wecker & Termine (werden als Block im NVS gespeichert – Aufbau nicht ändern!) ----
@@ -727,6 +727,7 @@ void handleLog() {
 //  Einstellungen (NVS / Preferences)
 // =====================================================================
 void festSanitize(FestCfg& f);
+uint8_t ckExt(int v);
 void loadSettings() {
   prefs.begin("pcbuddy", false);
   cfg.ssid        = prefs.getString("ssid", "");
@@ -763,7 +764,7 @@ void loadSettings() {
   cfg.sound       = prefs.getBool("sound", true);
   cfg.vibe        = prefs.getBool("vibe", true);
   cfg.pacSound    = prefs.getBool("pacSound", false);
-  cfg.clockStyle  = min<uint8_t>(prefs.getUChar("clkStyle", 0), CS_COUNT);
+  cfg.clockStyle  = ckExt(prefs.getUChar("clkStyle", 0));
   cfg.shakeOn     = prefs.getBool("shakeOn", true);
   cfg.shakeSens   = constrain(prefs.getUChar("shakeSens", 3), 1, 5);
   cfg.cycleMode   = min<uint8_t>(prefs.getUChar("cycMode", 0), 2);
@@ -827,7 +828,7 @@ void saveSettings() {
   prefs.putBool("sound", cfg.sound);
   prefs.putBool("vibe", cfg.vibe);
   prefs.putBool("pacSound", cfg.pacSound);
-  prefs.putUChar("clkStyle", cfg.clockStyle);
+  prefs.putUChar("clkStyle", ckExt(cfg.clockStyle));
   prefs.putBool("shakeOn", cfg.shakeOn);
   prefs.putUChar("shakeSens", cfg.shakeSens);
   prefs.putUChar("cycMode", cfg.cycleMode);
@@ -2667,9 +2668,11 @@ void drawPacClock(uint32_t now, int ox, int oy) {
 // =====================================================================
 const char* const WDAY_SHORT[7] = {"So", "Mo", "Di", "Mi", "Do", "Fr", "Sa"};   // tm_wday
 const char* const CLOCK_NAMES[CS_COUNT + 1] = {"Pac-Man", "Fallende Blöcke", "Schlange", "Raumschiff",
-                                               "Katze", "Klappzahlen", "Tischtennis", "Wechselnd"};
-const uint16_t CK_OUT[CS_COUNT] = {0, 900, 1400, 1700, 2200, 0, 3000};   // ms vor dem Minutenwechsel
-const uint16_t CK_IN[CS_COUNT]  = {0, 1300, 1300, 800, 900, 320, 700};   // ms danach
+                                               "Katze", "Klappzahlen", "Tischtennis", "Baustelle", "Wechselnd"};
+// Nach außen (Speicher, API, Dashboard) bleibt 7 = Wechselnd wie bisher, neue Designs folgen ab 8
+uint8_t ckExt(int v) { v = constrain(v, 0, (int)CS_COUNT); return v == 7 ? 8 : v == 8 ? 7 : v; }
+const uint16_t CK_OUT[CS_COUNT] = {0, 900, 1400, 1700, 2200, 0, 3000, 8000};   // ms vor dem Minutenwechsel
+const uint16_t CK_IN[CS_COUNT]  = {0, 1300, 1300, 800, 900, 320, 700, 7200};   // ms danach
 
 int8_t   ckShown[4] = {-1, -1, -1, -1}, ckTarget[4], ckOld[4];
 bool     ckChg[4];
@@ -3167,6 +3170,185 @@ void pgDraw(uint32_t now) {
   }
 }
 
+// ---------------------------------------------------------------- Baustelle
+// Segment-Uhr: Je geänderter Ziffer kommt ein Trupp (einer mit Leiter, einer als Helfer). Vor dem Minutenwechsel
+// hängen sie die überzähligen Segmente ab, zur vollen Minute hängen sie die fehlenden auf und ziehen wieder ab.
+const uint8_t SEG7[10] = {0x3F, 0x06, 0x5B, 0x4F, 0x66, 0x6D, 0x7D, 0x07, 0x7F, 0x6F};     // Bit 0 = a … Bit 6 = g
+const uint8_t BD_ORDER[7] = {0, 1, 5, 6, 2, 4, 3};      // von oben nach unten: a b f g c e d
+const int BD_X[4] = {6, 33, 73, 100};                   // Ziffern 22 px breit, 46 px hoch, ab y = 3
+const int BD_FLOOR = 62;
+const int BD_WALK = 2700, BD_SETUP = 600, BD_STEP = 1100;
+uint32_t bdOut = 8000;
+
+bool bdVert(uint8_t sg) { return sg == 1 || sg == 2 || sg == 4 || sg == 5; }
+void bdPos(int i, uint8_t sg, int& x, int& y) {         // linke obere Ecke eines Segments
+  static const int8_t PX[7] = {3, 18, 18, 3, 0, 0, 3}, PY[7] = {3, 7, 28, 45, 28, 7, 24};
+  x = BD_X[i] + PX[sg]; y = PY[sg];
+}
+void bdSeg(int x, int y, bool v) {                      // 4 px dick, 17 lang, abgeschrägte Enden
+  x += ckOX; y += ckOY;
+  if (v) { d->drawBox(x + 1, y, 2, 17); d->drawBox(x, y + 1, 4, 15); }
+  else   {
+    d->setDrawColor(0); d->drawBox(x, y - 1, 16, 6); d->setDrawColor(1);      // vor der Leiter: bleibt lesbar
+    d->drawBox(x, y + 1, 16, 2); d->drawBox(x + 1, y, 14, 4);
+  }
+}
+int bdFeet(uint8_t sg) {                                // so hoch steht der Arbeiter für dieses Segment
+  int x, y; bdPos(0, sg, x, y);
+  return bdVert(sg) ? y + 15 : min(BD_FLOOR - 2, y + 16);
+}
+uint8_t bdList(uint8_t mask, uint8_t* out, bool up) {
+  uint8_t n = 0;
+  for (int k = 0; k < 7; k++) { uint8_t sg = BD_ORDER[up ? 6 - k : k]; if (mask & (1 << sg)) out[n++] = sg; }
+  return n;
+}
+
+void bdWorker(int x, int f, int dir, bool walk, uint32_t now) {      // f = Fußzeile, 11 px hoch
+  x += ckOX; f += ckOY;
+  int fr = walk ? (now / 110) % 2 : 0, b = walk && fr ? 1 : 0;       // wippt beim Gehen
+  d->setDrawColor(0); d->drawBox(x - 3, f - 11, 7, 12); d->setDrawColor(1);
+  d->drawHLine(x - 1, f - 10 - b, 3); d->drawBox(x - 2, f - 9 - b, 5, 2);                       // Helm
+  d->drawHLine(dir > 0 ? x - 2 : x - 3, f - 7 - b, 6);                                          // Krempe
+  d->drawBox(x - 1, f - 5 - b, 3, 1); d->drawPixel(x - dir, f - 6 - b); d->drawPixel(x, f - 6 - b);   // Gesicht (Auge frei)
+  d->drawBox(x - 1, f - 3 - b, 3, 2 + b);
+  if (fr) { d->drawPixel(x - 2, f); d->drawPixel(x + 2, f); d->drawPixel(x - 1, f - 1); d->drawPixel(x + 1, f - 1); }
+  else { d->drawVLine(x - 1, f - 1, 2); d->drawVLine(x + 1, f - 1, 2); }
+}
+void bdLadder(int cx, int top) {                        // stehend, von top bis zum Boden
+  cx += ckOX; int h = BD_FLOOR - top + 1; top += ckOY;
+  d->setDrawColor(0); d->drawBox(cx - 5, top, 11, h); d->setDrawColor(1);
+  d->drawVLine(cx - 4, top, h); d->drawVLine(cx + 4, top, h);
+  for (int y = h - 4; y > 0; y -= 4) d->drawHLine(cx - 3, top + y, 7);
+}
+void bdLadderCarried(int cx, int y) {                   // liegend über der Schulter
+  cx += ckOX; y += ckOY;
+  d->setDrawColor(0); d->drawBox(cx - 13, y, 27, 3); d->setDrawColor(1);
+  d->drawHLine(cx - 13, y, 27); d->drawHLine(cx - 13, y + 2, 27);
+  for (int k = -10; k <= 10; k += 4) d->drawPixel(cx + k, y + 1);
+}
+void bdPile(int cx, int n) { for (int k = 0; k < n; k++) d->drawBox(ckOX + cx - 4, ckOY + BD_FLOOR - 1 - k * 3, 9, 2); }
+void bdArm(int x, int f, uint8_t sg, int i) {           // Arme zum Segment
+  int sx, sy; bdPos(i, sg, sx, sy);
+  if (bdVert(sg)) { int side = sg == 1 || sg == 2 ? 1 : -1; d->drawHLine(ckOX + (side > 0 ? x + 2 : x - 6), ckOY + f - 4, 5); d->drawPixel(ckOX + x + side * 6, ckOY + f - 5); }
+  else { d->drawVLine(ckOX + x - 4, ckOY + sy + 4, f - 3 - sy - 4); d->drawVLine(ckOX + x + 4, ckOY + sy + 4, f - 3 - sy - 4); }
+}
+
+void bdCrew(int i, uint32_t now) {
+  uint8_t oldM = SEG7[(ckPhase == 1 ? ckShown[i] : ckOld[i]) % 10], newM = SEG7[(ckPhase == 1 ? ckTarget[i] : ckShown[i]) % 10];
+  uint8_t off[7], on[7];
+  int nOff = bdList(oldM & ~newM, off, false), nOn = bdList(newM & ~oldM, on, true);
+  int spare = max(0, nOn - nOff), rest = max(0, nOff - nOn);
+  int dir = i < 2 ? 1 : -1;                             // linke Ziffern: Trupp kommt von links
+  int cx = BD_X[i] + 10, hx = cx - dir * 10, px = cx + dir * 10;       // Leiter, Helfer, Stapel
+  bool behind = (i == 0 && ckChg[1]) || (i == 3 && ckChg[2]);          // zwei Trupps von einer Seite: hintereinander
+  int far = dir > 0 ? -16 - (behind ? 34 : 0) : 144 + (behind ? 34 : 0);
+  const int TOP = 6;
+  int e = ckPhase == 1 ? (int)((uint64_t)since(ckT0) * CK_OUT[CS_BUILD] / bdOut) : (int)since(ckT0);
+
+  uint8_t mask; int fly = -1; float fp = 0;             // fliegendes Segment, fp 0 = am Haken, 1 = auf dem Stapel
+  int wx = cx, wf = BD_FLOOR, face = dir, arm = -1, pile, lt = TOP;
+  bool walk = false, carry = false, tap = false; int helperBars = 0;
+  float hoff = 0;                                       // Abstand vom Arbeitsplatz beim Kommen/Gehen
+
+  if (ckPhase == 1) {
+    int step = min(BD_STEP, (int)(CK_OUT[CS_BUILD] - BD_WALK - BD_SETUP) / max(1, nOff));
+    int t0 = CK_OUT[CS_BUILD] - nOff * step;            // letztes Segment ist genau zur vollen Minute unten
+    mask = oldM; pile = spare;
+    int idle = max(0, t0 - BD_WALK - BD_SETUP - 500);   // wenig zu tun: später kommen statt herumstehen
+    e -= idle; t0 -= idle;
+    if (e < 0) e = 0;
+    if (e < BD_WALK) { walk = carry = true; hoff = (far - cx) * (1 - e / (float)BD_WALK); pile = 0; helperBars = spare; }
+    else if (e < BD_WALK + BD_SETUP) lt = BD_FLOOR - 14 - (int)((BD_FLOOR - 14 - TOP) * ckEase((e - BD_WALK) / (float)BD_SETUP));
+    else {
+      int from = BD_FLOOR;
+      for (int k = 0; k < nOff; k++) {
+        float p = (e - t0 - k * step) / (float)step;
+        if (p <= 0) break;
+        int to = bdFeet(off[k]);
+        wf = from + (int)((to - from) * ckEase(p / 0.42f));
+        if (p > 0.36f && p < 0.62f) arm = off[k];
+        if (p >= 0.55f) { mask &= ~(1 << off[k]); if (p < 1) { fly = off[k]; fp = (p - 0.55f) / 0.45f; fp *= fp; } else pile++; }
+        if (p < 1) { face = (off[k] == 4 || off[k] == 5) ? -1 : (off[k] == 1 || off[k] == 2) ? 1 : dir; break; }
+        from = to;
+      }
+    }
+  } else {
+    int step = min(BD_STEP, 3850 / max(1, nOn)), done = nOn * step;
+    int from = nOff ? bdFeet(off[nOff - 1]) : BD_FLOOR;
+    mask = oldM & newM; pile = nOff + spare; wf = from;
+    for (int k = 0; k < nOn; k++) {
+      float p = (e - k * step) / (float)step;
+      if (p <= 0) break;
+      int to = bdFeet(on[k]);
+      wf = from + (int)((to - from) * ckEase(p / 0.45f));
+      pile--;
+      if (p < 0.55f) { fly = on[k]; fp = 1 - ckEase(p / 0.55f); }
+      else mask |= 1 << on[k];
+      if (p > 0.42f && p < 1) { arm = on[k]; tap = p > 0.6f; }
+      if (p < 1) { face = (on[k] == 4 || on[k] == 5) ? -1 : (on[k] == 1 || on[k] == 2) ? 1 : dir; break; }
+      from = to;
+    }
+    if (e >= done) {                                    // absteigen, Leiter einziehen, abziehen
+      int q = e - done;
+      if (q < 450) wf = from + (int)((BD_FLOOR - from) * ckEase(q / 450.0f));
+      else if (q < 900) { wf = BD_FLOOR; lt = TOP + (int)((BD_FLOOR - 14 - TOP) * ckEase((q - 450) / 450.0f)); }
+      else { wf = BD_FLOOR; walk = carry = true; face = -dir; hoff = (far - cx) * ((q - 900) / 2400.0f); pile = 0; helperBars = rest; }
+    }
+  }
+
+  if (!carry) bdLadder(cx, lt);
+  for (uint8_t sg = 0; sg < 7; sg++) if (mask & (1 << sg)) { int x, y; bdPos(i, sg, x, y); bdSeg(x, y, bdVert(sg)); }
+  if (carry && fabsf(hoff) >= fabsf((float)(far - cx))) return;        // schon aus dem Bild
+  bdPile(px, pile);
+  int off2 = (int)hoff;
+  // Helfer
+  int hxx = hx + off2;
+  bdWorker(hxx, BD_FLOOR, walk ? face : dir, walk, now + 60);
+  if (helperBars) for (int k = 0; k < min(helperBars, 3); k++) d->drawBox(ckOX + hxx - 5, ckOY + BD_FLOOR - 13 - k * 3, 11, 2);   // Segmente auf dem Kopf
+  else if (fly >= 0) { d->drawVLine(ckOX + hxx - 3, ckOY + BD_FLOOR - 7, 4); d->drawVLine(ckOX + hxx + 3, ckOY + BD_FLOOR - 7, 4); }   // Arme hoch
+  // Arbeiter
+  bdWorker(wx + off2, wf, face, walk, now);
+  if (carry) bdLadderCarried(cx + off2, BD_FLOOR - 5);
+  if (arm >= 0) bdArm(cx, wf, arm, i);
+  if (fly >= 0) {
+    int x, y; bdPos(i, fly, x, y);
+    bool v = bdVert(fly);
+    int ex = px - (v ? 2 : 8), ey = BD_FLOOR - 4 - pile * 3 - (v ? 12 : 0);
+    bdSeg(x + (int)((ex - x) * fp), y + (int)((ey - y) * fp), v);
+  }
+  if (tap && (now / 90) % 2) {                          // Hammer: Funken neben dem Segment
+    int x, y; bdPos(i, arm, x, y);
+    int mx = ckOX + x + (bdVert(arm) ? ((arm == 1 || arm == 2) ? -3 : 6) : 8), my = ckOY + y + (bdVert(arm) ? 4 : 6);
+    d->drawPixel(mx, my - 2); d->drawPixel(mx - 2, my); d->drawPixel(mx + 2, my); d->drawPixel(mx, my + 2);
+  }
+}
+
+void bdDraw(uint32_t now) {
+  struct timeval tv; gettimeofday(&tv, nullptr);
+  struct tm tm; localtime_r(&tv.tv_sec, &tm);
+  d->drawHLine(ckOX, ckOY + 63, 128);
+  ckColon(16, 33);
+  for (int i = 0; i < 4; i++) {
+    if (ckChg[i] && ckPhase) continue;
+    uint8_t m = SEG7[max<int8_t>(ckShown[i], 0) % 10];
+    for (uint8_t sg = 0; sg < 7; sg++) if (m & (1 << sg)) { int x, y; bdPos(i, sg, x, y); bdSeg(x, y, bdVert(sg)); }
+  }
+  if (ckPhase) {
+    for (int i = 0; i < 4; i++) if (ckChg[i]) bdCrew(i, now);
+    if (ckPhase == 2) { static const Note FX[] = {{1900, 25}, {0, 130}, {1900, 25}, {0, 130}, {2300, 40}}; ckSound(1, FX, 5); }
+    return;
+  }
+  // Zwischendurch fegt einer den Platz: Sekunde 18–30 nach rechts, 34–46 zurück
+  float t = tm.tm_sec + tv.tv_usec / 1e6f;
+  int dir = t < 32 ? 1 : -1; float p = (t - (dir > 0 ? 18 : 34)) / 12.0f;
+  if (p <= 0 || p >= 1) return;
+  int x = dir > 0 ? -8 + (int)(p * 144) : 136 - (int)(p * 144), sw = (now / 220) % 2 ? 2 : 0;
+  bdWorker(x, BD_FLOOR, dir, true, now);
+  d->drawLine(ckOX + x + dir * 2, ckOY + BD_FLOOR - 5, ckOX + x + dir * (6 + sw), ckOY + BD_FLOOR - 1);        // Besen
+  d->drawHLine(ckOX + (dir > 0 ? x + 5 + sw : x - 8 - sw), ckOY + BD_FLOOR, 4);
+  if (sw) { d->drawPixel(ckOX + x + dir * 11, ckOY + BD_FLOOR - 1); d->drawPixel(ckOX + x + dir * 13, ckOY + BD_FLOOR - 2); }   // Staub
+}
+
 // ---------------------------------------------------------------- Ablaufsteuerung
 void ckStyleReset(uint8_t st) {
   ckPhase = 0; ckFx = 0;
@@ -3191,6 +3373,7 @@ void ckStart(uint8_t st, const int8_t tgt[4], int32_t msLeft, uint32_t now) {
     catHitDir = tx >= catX ? 1 : -1;
     catSX = tx - catHitDir * 9;
   }
+  if (st == CS_BUILD) bdOut = constrain((int)msLeft, 1500, (int)CK_OUT[CS_BUILD]);     // kurz vorher geöffnet: schneller arbeiten
   if (st == CS_PONG) pgPlanMiss((ckChg[0] || ckChg[1]) ? 1 : 0, msLeft);
 }
 
@@ -3207,12 +3390,12 @@ void ckUpdate(uint8_t st, uint32_t now) {
   }
   ckLastDraw = millis();
   if (ckPhase == 0) {
-    if (pcDiff(nowD, ckShown)) ckStart(st, nowD, 1500, now);                   // Zeitsprung / Vorführung
+    if (pcDiff(nowD, ckShown)) ckStart(st, nowD, st == CS_BUILD ? CK_OUT[CS_BUILD] : 1500, now);                   // Zeitsprung / Vorführung
     else if (CK_OUT[st] && pcDiff(nxt, ckShown) && msToNext <= CK_OUT[st]) ckStart(st, nxt, msToNext, now);
   }
   uint32_t el = since(ckT0);
   if (ckPhase == 1) {
-    bool outDone = (st == CS_PONG) ? pgOut : el >= CK_OUT[st];
+    bool outDone = (st == CS_PONG) ? pgOut : (st == CS_BUILD) ? el >= bdOut : el >= CK_OUT[st];
     if ((outDone && !pcDiff(nowD, ckTarget)) || el > CK_OUT[st] + 8000UL) {
       memcpy(ckOld, ckShown, 4); memcpy(ckShown, ckTarget, 4);
       ckPhase = 2; ckT0 = millis();
@@ -3257,6 +3440,7 @@ void drawClock(uint32_t now, int ox, int oy) {
     case CS_CAT:    catDrawAll(now); break;
     case CS_FLIP:   flDraw(now); break;
     case CS_PONG:   pgDraw(now); break;
+    case CS_BUILD:  bdDraw(now); break;
   }
   ckOX = ckOY = 0;
 }
@@ -5205,7 +5389,7 @@ void handleGetSettings() {
   j += ",\"sound\":" + String(B(cfg.sound));
   j += ",\"vibe\":" + String(B(cfg.vibe));
   j += ",\"pac_sound\":" + String(B(cfg.pacSound));
-  j += ",\"clock_style\":" + String(cfg.clockStyle);
+  j += ",\"clock_style\":" + String(ckExt(cfg.clockStyle));
   j += ",\"shake_on\":" + String(B(cfg.shakeOn));
   j += ",\"shake_sens\":" + String(cfg.shakeSens);
   j += ",\"cycle_mode\":" + String(cfg.cycleMode);
@@ -5297,7 +5481,7 @@ void handleSaveSettings() {
   argBool("sound", cfg.sound);
   argBool("vibe", cfg.vibe);
   argBool("pac_sound", cfg.pacSound);
-  if (server.hasArg("clock_style")) { cfg.clockStyle = constrain(server.arg("clock_style").toInt(), 0, CS_COUNT); ckPreview = -1; }
+  if (server.hasArg("clock_style")) { cfg.clockStyle = ckExt(server.arg("clock_style").toInt()); ckPreview = -1; }
   argBool("shake_on", cfg.shakeOn);
   if (server.hasArg("shake_sens")) cfg.shakeSens = constrain(server.arg("shake_sens").toInt(), 1, 5);
   if (server.hasArg("cycle_mode"))  { cfg.cycleMode = constrain(server.arg("cycle_mode").toInt(), 0, 2); cycleLast = 0; }
@@ -5731,7 +5915,7 @@ void handleEventDel() {
 
 void clockArgs() {
   if (!server.hasArg("style")) return;
-  int v = constrain((int)server.arg("style").toInt(), 0, CS_COUNT);
+  int v = ckExt(server.arg("style").toInt());
   if (server.hasArg("save")) { cfg.clockStyle = v; saveSettings(); ckPreview = -1; }
   else ckPreview = v < CS_COUNT ? v : -1;
 }
@@ -5935,7 +6119,7 @@ void handleSerialCmd(String line) {
   else if (cmd == "long")   gestureLong();
   else if (cmd == "info")   enterInfo();
   else if (cmd == "clock")  {
-    if (arg.length() && isDigit(arg[0])) { ckPreview = constrain((int)arg.toInt(), 0, CS_COUNT); if (ckPreview == CS_COUNT) ckPreview = -1; }
+    if (arg.length() && isDigit(arg[0])) { ckPreview = ckExt(arg.toInt()); if (ckPreview == CS_COUNT) ckPreview = -1; }
     showClock();
     if (arg.endsWith("demo")) clockDemo();
   }

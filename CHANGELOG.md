@@ -2,6 +2,14 @@
 
 Alle Versionen von PCBuddy. Die neueste steht oben.
 
+## v1.17.0
+
+- **Neues Uhr-Design „Baustelle“:** eine Segment-Uhr, an der kleine Bauarbeiter die Zeit umbauen. Sie kommen mit Leitern,
+  hängen vor dem Minutenwechsel die alten Segmente ab und zur vollen Minute die neuen auf, dann ziehen sie wieder ab.
+- Nur die Segmente, die sich ändern, werden angefasst. Abgenommene Segmente werden wiederverwendet. Zur vollen Stunde
+  arbeiten bis zu vier Trupps gleichzeitig, zwischendurch fegt einer den Platz.
+- Auswählbar unter *Anzeige → Uhr*, auch bei „Wechselnd“ dabei. Bisherige Einstellungen bleiben gültig.
+
 ## v1.16.1
 
 - **Behoben: Spruch des Tages kam nicht zur eingestellten Zeit.** Er kommt jetzt genau zu Beginn des Zeitfensters und dann
